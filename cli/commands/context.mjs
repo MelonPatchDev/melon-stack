@@ -3,13 +3,13 @@
 import { collect, fmt } from '../lib/ledger.mjs';
 import { transcriptRoot } from './ledger.mjs';
 
-const DEFAULT_LIMIT = 150_000;
+const DEFAULT_LIMIT = 320_000;
 
 export const help = `melon context <issue> [--role builder|reviewer|…] [--limit <tokens>] [--projects <dir>]
   The context size at the latest call of the most recent agent working on the issue (a subagent
   named "builder #<issue>", or a session on a branch "<issue>-…"), from its transcript.
-  Exit 1 when it's over --limit (default ${DEFAULT_LIMIT}): hand back at this milestone, and a
-  fresh agent continues from the PR's Plan and State.
+  Exit 1 when it's over --limit (default ${DEFAULT_LIMIT}): stop at this milestone, write the hand-off
+  (pickup-and-pause playbook, Pause), and a fresh agent continues from the PR's Plan and State.
   Run it where the agents run; transcripts live in ~/.claude/projects.`;
 
 export function main(args, config) {

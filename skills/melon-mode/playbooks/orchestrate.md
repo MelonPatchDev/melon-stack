@@ -77,7 +77,7 @@ An agent that ends its turn waiting on something names exactly what it's waiting
 - **The owner list is yours alone:** edit it in place; there are no copies elsewhere. Consequential decisions go under **Review later**. Record each answer where it applies (the work item, the decision log) before moving it to Done.
 - **New decisions** that outlive the current conversation (a checkpoint ruling, a design call that later issues depend on) go in the **decision log** with `melon decision add --for <work item>`, with where each will graduate. `melon gate` holds any PR that closes that work item until it names where the decision now lives. **When an outside source blocks the work, ask on the first confirmed failure;** don't retry for days first.
 - **Blocked work:** when a builder reports it's blocked by an outside source or an unfinished dependency, label the issue `status:blocked` (replacing `status:building`) and name the blocker on the issue. Swap it back when the blocker clears. `melon status` shows the label.
-- **Milestone hand-backs:** builders hand back after each milestone on medium or large briefs, and at any milestone where `melon context <issue>` is over its limit. Run it yourself (or read the token count the agent reports): under ~150k, resume the same agent with "go"; over, start a fresh one of the same role with the pickup playbook.
+- **Milestone hand-backs:** builders hand back after each milestone on medium or large briefs, and at any milestone where `melon context <issue>` is over its limit. Run it yourself (or read the token count the agent reports): under ~320k, resume the same agent with "go"; over, start a fresh one of the same role with the pickup playbook.
 
 ## 5. Merge
 At hand-back (State "ready for gate"):
@@ -110,7 +110,7 @@ At hand-back (State "ready for gate"):
 ## 7. Your own context
 You're the longest-lived session, so you're the costliest per call.
 - Never read agents' transcripts, full diffs or test logs. Use `melon status`, `melon gate` and the agents' ≤10-line reports.
-- **At ~200k tokens of context, finish the current merge, post the hand-off and stop.** The next session cold-starts from step 0. Starting fresh is cheaper than carrying the history.
+- **At ~320k tokens of context, find a good stopping point, write the hand-off and stop.** A good stopping point: the merge in progress is finished, no agent is mid-launch, and nothing is half-recorded in the records. Don't start anything new to get there. Then write the hand-off (§8) and end the session. The next session cold-starts from step 0. Starting fresh is cheaper than carrying the history, and stopping here keeps you clear of auto-compaction (~400k on 1M-context models), which would summarize your history mid-work.
 
 ## 8. Hand-off (end of every orchestrator session)
 Post `templates/handoff.md` (≤15 lines) as a comment on the direction record: in flight, next, why, open decisions, what would change the plan, last audit and escape rates. Then rewrite **Since you last looked** at the top of the owner list (≤5 lines, written for the owner). For the session's cost, including your own, run `melon ledger --since <session start date>`; per-PR ledgers leave orchestrator overhead out.
