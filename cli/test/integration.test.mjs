@@ -2,11 +2,12 @@
 // "origin" holding refs/pull/<n>/head) and a fake `gh` that keeps state in a JSON file.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { encodeProjectDir } from '../lib/ledger.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const CLI = join(here, '..', 'melon.mjs');
@@ -723,7 +724,8 @@ test('gate: a docs-only S PR needs no change-question lines', () => {
 test('context: the latest agent on an issue, and exit 1 over the limit', () => {
   const t = setup();
   const projects = join(t.work, '..', 'projects');
-  const dir = join(projects, t.work.replace(/[/.]/g, '-'), 's1', 'subagents');
+  // git (and Claude Code's cwd) give the resolved path: /private/var/… on macOS, not /var/…
+  const dir = join(projects, encodeProjectDir(realpathSync(t.work)), 's1', 'subagents');
   mkdirSync(dir, { recursive: true });
   const call = (id, read) => JSON.stringify({ type: 'assistant', gitBranch: '108-x', timestamp: `2026-01-01T00:00:0${id}Z`, message: { id: `m${id}`, usage: { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: read, output_tokens: 1 } } });
   writeFileSync(join(dir, 'agent-a.jsonl'), [call(1, 5000), call(2, 9000)].join('\n'));
