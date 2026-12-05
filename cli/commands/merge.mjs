@@ -67,7 +67,9 @@ export const help = `melon merge <pr> [--ledger "<text>"] [--dry-run]
   2. M/H: needs a head that contains main and green CI on it. A draft is marked ready (which
      starts CI) and melon merge exits 3 ("run again when CI finishes"). A red run sends the PR
      back to draft and exits 1.
-     A ready PR with no run on its head (main was merged in) gets CI dispatched; exit 3.
+     A ready PR with no run on its head (main was merged in) is marked draft and ready again,
+     which starts CI; exit 3. While a run of ci.workflow on the head hasn't finished (one the
+     PR doesn't list yet, or a dispatched one), it waits instead: exit 3.
      S: no PR CI; the recorded melon check stands in.
   3. Squash-merges (title + " (#n)"), pinned to the gated head, and deletes the remote branch
      (a failure there is a warning; the local branch stays for the orchestrator's worktree cleanup).
@@ -109,6 +111,16 @@ function deleteRemoteBranch(branch, config) {
   if (there.status !== 0) return;
   const r = tryRun('git', ['push', '-q', 'origin', '--delete', branch], { cwd: config.root });
   if (r.status !== 0) console.log(`! Branch ${branch} not deleted on origin (${r.stderr.split('\n')[0]}); delete it by hand.`);
+}
+
+/** Runs of the CI workflow on this commit that haven't finished, from any event. Unknown → none. */
+function unfinishedRuns(config, sha) {
+  try {
+    const runs = ghJson(['run', 'list', '--workflow', config.ci.workflow, '--commit', sha, '--json', 'status,event', '--limit', '20']) ?? [];
+    return runs.filter((r) => r.status !== 'completed');
+  } catch {
+    return [];
+  }
 }
 
 function logLine(number, pr, args, config) {
@@ -208,12 +220,23 @@ export function main(args, config) {
     const ci = ciState(pr.statusCheckRollup);
     if (ci === 'none') {
       // A ready PR gets no new run on push (CI fires on ready_for_review), e.g. after merging main in.
-      if (args.flags['dry-run']) {
-        console.log(`Dry run: would dispatch ${config.ci.workflow} on ${pr.headRefName} and wait.`);
+      // A run can be on the head without being on the PR yet (just queued), or ever (a dispatched
+      // run isn't part of the PR's checks): starting another would cancel it, so wait for it.
+      const running = unfinishedRuns(config, pr.headRefOid);
+      if (running.length) {
+        console.log(`CI is still running on ${pr.headRefOid.slice(0, 9)} (${running.map((r) => r.event).join(', ')}). Run again when it finishes.`);
         return 3;
       }
-      gh(['workflow', 'run', config.ci.workflow, '--ref', pr.headRefName]);
-      console.log(`Dispatched CI on ${pr.headRefName} @ ${pr.headRefOid.slice(0, 9)}. Run \`melon merge ${number}\` again when it finishes.`);
+      // Draft and back fires ready_for_review: a run the PR's checks (and branch protection) see.
+      if (args.flags['dry-run']) {
+        console.log(`Dry run: would mark #${number} draft and ready again (starts CI) and wait.`);
+        return 3;
+      }
+      gh(['pr', 'ready', String(number), '--undo']);
+      gh(['pr', 'ready', String(number)]);
+      console.log(
+        `No CI run on ${pr.headRefOid.slice(0, 9)}: marked #${number} draft and ready again, which starts CI. Run \`melon merge ${number}\` again when it finishes.`,
+      );
       return 3;
     }
     if (ci === 'pending') {

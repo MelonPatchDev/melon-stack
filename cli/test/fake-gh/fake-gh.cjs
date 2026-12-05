@@ -80,6 +80,9 @@ if (group === 'api') {
 } else if (group === 'issue' && cmd === 'close') {
   issue().state = 'CLOSED';
   save();
+} else if (group === 'run' && cmd === 'list') {
+  // runs: { <sha>: [{ status, event }] }
+  out((state.runs?.[flag('commit')] ?? []).map((r) => pick(r, flag('json'))));
 } else if (group === 'workflow' && cmd === 'run') {
   // logged only
 } else if (group === 'label' && cmd === 'list') {

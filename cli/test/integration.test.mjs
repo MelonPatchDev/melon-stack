@@ -198,7 +198,7 @@ test('S tier: gate needs recorded checks; merge squashes, logs and dispatches ba
   assert.equal(Object.values(t.state().issues).filter((i) => i.labels.includes('daily-log')).length, 1, 'reuses today\'s log');
 });
 
-test('M tier: settled plan + approval through a merge commit; draft → ready → dispatch → merge', () => {
+test('M tier: settled plan + approval through a merge commit; draft → ready → re-ready → merge', () => {
   const t = setup();
   let r = t.run('gate', '8');
   assert.equal(r.code, 0, r.out); // APPROVE @ A covers head M: the only later commit is a merge
@@ -209,9 +209,31 @@ test('M tier: settled plan + approval through a merge commit; draft → ready �
   assert.ok(t.calls().includes('pr ready 8'));
   assert.equal(t.state().prs[8].isDraft, false);
 
-  r = t.run('merge', '8'); // ready, but no CI run on the head
+  // Ready, but a run on the head isn't on the PR yet (queued) or never will be (dispatched):
+  // wait for it instead of starting another, which would cancel it.
+  const head = t.state().prs[8].headRefOid;
+  t.setState((s) => {
+    s.runs = { [head]: [{ status: 'in_progress', event: 'workflow_dispatch' }] };
+  });
+  let before = t.calls().length;
+  r = t.run('merge', '8');
   assert.equal(r.code, 3, r.out);
-  assert.ok(t.calls().includes('workflow run ci.yml --ref 8-feature'));
+  assert.match(r.out, /CI is still running on .* \(workflow_dispatch\)/);
+  assert.ok(t.calls().includes(`run list --workflow ci.yml --commit ${head} --json status,event --limit 20`));
+  assert.ok(!t.calls().slice(before).some((c) => c.startsWith('pr ready') || c.startsWith('workflow run')), 'nothing restarted');
+
+  // Ready, and no unfinished run on the head: draft and back fires ready_for_review on the PR;
+  // never a dispatch, whose run the PR's checks don't list (the loop in #2).
+  t.setState((s) => {
+    s.runs = { [head]: [{ status: 'completed', event: 'workflow_dispatch' }] };
+  });
+  before = t.calls().length;
+  r = t.run('merge', '8');
+  assert.equal(r.code, 3, r.out);
+  const after = t.calls().slice(before);
+  assert.deepEqual(after.filter((c) => c.startsWith('pr ready')), ['pr ready 8 --undo', 'pr ready 8']);
+  assert.ok(!after.some((c) => c.startsWith('workflow run')));
+  assert.equal(t.state().prs[8].isDraft, false);
 
   t.setState((s) => {
     s.prs[8].statusCheckRollup = [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE' }];

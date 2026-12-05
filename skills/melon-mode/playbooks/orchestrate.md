@@ -89,7 +89,7 @@ At hand-back (State "ready for gate"):
 - Run `melon gate <pr>`, then `melon merge <pr>`.
   - With no `--ledger`, merge measures the cost from the session transcripts.
   - A merge that stopped part-way (the PR is merged but nothing was logged): run `melon merge <pr>` again; it finishes the log, the graduations and the S count without merging twice.
-  - Exit 3 means CI was started (merge marks a draft ready, or dispatches a run when a ready head has none) or is still running. Run `gh pr checks <pr> --watch` in the background and end your turn; you're woken when it exits. Then run `melon merge <pr>` again.
+  - Exit 3 means CI was started (merge marks a draft ready, or marks a ready PR draft and ready again when its head has no run) or is still running. Run `gh pr checks <pr> --watch` in the background and end your turn; you're woken when it exits. Then run `melon merge <pr>` again.
   - **Head doesn't contain `main`** (merge says so): in the builder's worktree, run `git merge origin/main`. If it's clean, push it yourself. Approvals and check records survive a merge of `main`, so it costs no new review. Resume the builder only when there are conflicts.
   - **One M/H PR in CI at a time.**
   - On a red CI run, the PR goes back to draft and to the builder.

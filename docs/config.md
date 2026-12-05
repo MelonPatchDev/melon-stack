@@ -22,7 +22,7 @@ Lives at the target repo's root. Every field is optional except where a command 
 | `pr.impactLabel` | `Idea` | merge | the bold label whose first sentence becomes the daily-log line |
 | `pr.changeQuestions` | S: `Idea`, `System`; M and H: `Idea`, `System`, `Patterns`, `Long term` | gate, status | bold labels each tier must answer in the PR (a placeholder comment counts as blank); `melon status` prints each open PR's `System` line |
 | `todo.pattern`, `todo.ignore` | TODO without `#n`; `**/*.md` | gate | regex applied to added lines; globs to skip |
-| `ci.workflow` | `ci.yml` | merge | the workflow to dispatch |
+| `ci.workflow` | `ci.yml` | merge | the CI workflow: dispatched on main per S batch; merge waits while a run of it on a PR's head is unfinished |
 | `ci.requiredFor` | `["m", "h"]` | merge | tiers that need green PR CI |
 | `ci.batchAfterSMerges` | `3` | merge | dispatch CI on main after this many S merges |
 | `records.<name>` | GitHub (below) | merge, status, labels, records | where each record lives: `{ "kind": "github-issues" }`, `{ "kind": "github-issue", "label": "…" }` or `{ "kind": "file", "path": "…" }`. Other kinds are valid config but fail when a command needs them. |
