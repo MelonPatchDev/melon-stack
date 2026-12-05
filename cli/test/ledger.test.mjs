@@ -51,6 +51,17 @@ test('collect finds sessions and subagents for the repo and its worktrees only',
   assert.deepEqual(found, ['builder:12:1', 'builder:13:1', 'reviewer:12:2']);
 });
 
+test('encodeProjectDir matches Claude Code: every non-alphanumeric becomes "-"', () => {
+  assert.equal(encodeProjectDir('/Volumes/2tb_crucial_p510/dev/melon-stack'), '-Volumes-2tb-crucial-p510-dev-melon-stack');
+  assert.equal(encodeProjectDir('/Users/a/My Repo/.claude/worktrees/x'), '-Users-a-My-Repo--claude-worktrees-x');
+  // Literal folder names, as Claude Code writes them, for a repo path with "_" and "."
+  const root = mkdtempSync(join(tmpdir(), 'ledger-'));
+  const u = { input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 };
+  mkdirSync(join(root, '-Volumes-2tb-ssd-my-app'), { recursive: true });
+  writeFileSync(join(root, '-Volumes-2tb-ssd-my-app', 's1.jsonl'), call('x', u, { gitBranch: '12-fix' }));
+  assert.deepEqual(collect('/Volumes/2tb_ssd/my.app', root).map((t) => t.issues.join(',')), ['12']);
+});
+
 test('countBlocking counts bullets under Blocking, not "none"', () => {
   assert.equal(countBlocking('REVIEW VERDICT: CHANGES @ abc\n\nBlocking (each with proof):\n- a · proof x\n- b · proof y\n\nNotes:\n- n'), 2);
   assert.equal(countBlocking('Blocking:\n- none\n'), 0);

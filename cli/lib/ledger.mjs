@@ -10,8 +10,11 @@ import { join } from 'node:path';
 // differently; the raw counts are reported alongside.
 export const WEIGHTS = { input: 1, write5m: 1.25, write1h: 2, read: 0.1 };
 
-/** Claude Code's project directory name for a path: every "/" and "." becomes "-". */
-export const encodeProjectDir = (path) => path.replace(/[/.]/g, '-');
+/**
+ * Claude Code's project directory name for a path: every character other than an ASCII letter or
+ * digit becomes "-" ("/Volumes/2tb_ssd/my.repo" → "-Volumes-2tb-ssd-my-repo").
+ */
+export const encodeProjectDir = (path) => path.replace(/[^a-zA-Z0-9]/g, '-');
 
 // Skills a session ran, by Skill tool call or typed slash command ("/melon-stack:melon-concept").
 const SKILL_USE = /"name":"Skill","input":\{"skill":"(?:[\w-]+:)?([\w-]+)"|<command-name>\/(?:[\w-]+:)?([\w-]+)<\/command-name>/g;
