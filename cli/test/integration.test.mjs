@@ -880,6 +880,7 @@ test('gate: a vendored copy without a manifest counts as before', () => {
   const r = t.run('gate', '11');
   assert.match(r.out, /✗ tier label — tier:s is below tier:m \(\d{3,} changed lines of code/);
   assert.doesNotMatch(r.out, /vendored copy/);
+});
 
 test('status warns when an issue\'s tier label is below what its Owned paths require', () => {
   const t = setup();
