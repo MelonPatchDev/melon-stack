@@ -52,6 +52,8 @@ Override only what differs, for example `"records": { "ownerList": { "label": "o
 | Marker (first line of a comment) | Posted by | Read by |
 |---|---|---|
 | `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>])` | `melon check --record` | gate (S tier; `not run` means merge runs CI) |
+| `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>][; skipped: <checks>])`, mode `only` with `--only` | `melon check --record` with `--only`/`--skip` | gate (S tier; `skipped` counts as `not run`: merge runs CI) |
+| `MELON CHECK: FAIL @ <sha> (<mode>: <checks>; failed: <checks>[; not run: …][; skipped: …])`, then an indented excerpt | `melon check --record` on a failure, clean tree only | gate (S tier): never accepted; a later PASS at the head replaces it |
 | `TEST PLAN` | reviewer, on the issue or PR | gate (M/H) |
 | `PLAN AGREED` | builder | gate (H) |
 | `REVIEW VERDICT: APPROVE @ <sha>` / `CHANGES @ <sha> (<n> blocking)` | reviewer, on the PR | gate (M/H); the latest counts. ledger reads the blocking count |

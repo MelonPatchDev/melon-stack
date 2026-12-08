@@ -7,7 +7,7 @@ import { comment } from '../lib/github.mjs';
 import { failureExcerpt, selectChecks } from '../lib/rules.mjs';
 import { git, tryRun } from '../lib/sh.mjs';
 
-export const help = `melon check [--full] [--keep-going] [--record <pr>] [--list] [--no-lock]
+export const help = `melon check [--full] [--only <a,b>] [--skip <a,b>] [--keep-going] [--record <pr>] [--list] [--no-lock]
   Runs the configured checks whose paths match the files changed since the merge base with
   main (committed and uncommitted). Full output goes to .melon/logs/<check>.log; only failing
   lines are printed. A check with \`needs\` (a shell probe, e.g. "docker info") that fails here is
@@ -15,10 +15,17 @@ export const help = `melon check [--full] [--keep-going] [--record <pr>] [--list
   second one waits for the lock (in the temp dir) and says who holds it. The last line is always the result:
   "melon check: PASS|FAIL|INCOMPLETE (…)". Don't pipe the output; it's already short.
   --full         run every check
+  --only <a,b>   run exactly these checks (by name), whatever changed; the record's mode is
+                 "only", and the rest of the selection is listed as skipped
+  --skip <a,b>   run the selection (or the --only list) minus these, listed as skipped. A skipped
+                 check counts as not run: an S PR recorded with one gets CI at merge. Unknown or
+                 missing names are an error.
   --keep-going   don't stop at the first failure
-  --record <pr>  on a pass with a clean tree, post "MELON CHECK: PASS @ <sha>" on the PR
-                 (S-tier evidence for melon gate). Checks that couldn't run are listed in it, and
-                 melon merge then runs CI for the PR instead of trusting the local run.
+  --record <pr>  with a clean tree, post "MELON CHECK: PASS @ <sha>" on the PR (S-tier evidence
+                 for melon gate). Checks that couldn't run, or were skipped, are listed in it, and
+                 melon merge then runs CI for the PR instead of trusting the local run. On a
+                 failure it posts "MELON CHECK: FAIL @ <sha>" naming the failing checks, with an
+                 excerpt; the gate never accepts it.
   --list         print which checks would run, and why, without running them
   --no-lock      don't wait for, or take, the machine-wide lock`;
 
@@ -91,16 +98,51 @@ export function changedPaths(config) {
   return { paths: [...new Set([...committed.split('\n').filter(Boolean), ...uncommitted])], dirty: dirty.length > 0 };
 }
 
+/** `--only`/`--skip` as a list of check names; null when absent. */
+function names(args, flag, known) {
+  const v = args.flags[flag];
+  if (v === undefined) return null;
+  if (v === true || v === '') throw new Error(`--${flag} needs check names: --${flag} <a,b>`);
+  const list = String(v).split(',').map((n) => n.trim()).filter(Boolean);
+  const unknown = list.filter((n) => !known.includes(n));
+  if (unknown.length) throw new Error(`unknown check(s) for --${flag}: ${unknown.join(', ')} (configured: ${known.join(', ') || 'none'})`);
+  return list;
+}
+
+/**
+ * The failure excerpts for a FAIL record, every line indented: a code block in markdown, and no
+ * line starts with a marker the gate reads (a check's own output may print MELON CHECK, TEST PLAN…).
+ * Bounded well under GitHub's 65536-char comment limit.
+ */
+export function boundedExcerpt(excerpts, maxChars = 4000) {
+  let text = excerpts.join('\n\n');
+  if (text.length > maxChars) text = `${text.slice(0, maxChars)}\n… (cut; full logs in .melon/logs/)`;
+  return text.replace(/^/gm, '    ');
+}
+
 export async function main(args, config) {
   const full = args.flags.full === true;
   const { paths, dirty } = changedPaths(config);
-  const checks = selectChecks(config.checks, paths, { full, docsOnlyGlobs: config.docsOnly });
+  const selected = selectChecks(config.checks, paths, { full, docsOnlyGlobs: config.docsOnly });
+  let only, skip;
+  try {
+    const known = config.checks.map((c) => c.name);
+    only = names(args, 'only', known);
+    skip = names(args, 'skip', known);
+  } catch (e) {
+    console.log(e.message);
+    return 2;
+  }
+  const checks = (only ? config.checks.filter((c) => only.includes(c.name)) : selected).filter((c) => !skip?.includes(c.name));
+  // Selected (by paths or --full) but left out by choice: never a pass, so recorded like not run.
+  const skippedByChoice = selected.filter((c) => !checks.includes(c)).map((c) => c.name);
+  const skipNote = skippedByChoice.length ? `skipped: ${skippedByChoice.join(', ')}` : '';
 
   if (args.flags.list) {
-    console.log(`${paths.length} changed path(s). Would run: ${checks.map((c) => c.name).join(', ') || 'nothing'}`);
+    console.log(`${paths.length} changed path(s). Would run: ${checks.map((c) => c.name).join(', ') || 'nothing'}${skipNote ? `; ${skipNote}` : ''}`);
     return 0;
   }
-  if (checks.length === 0) {
+  if (checks.length === 0 && !skippedByChoice.length) {
     console.log(paths.length === 0 ? 'No changes against main; nothing to check (use --full).' : 'No check matches the changed paths.');
     console.log('melon check: PASS (nothing to run)');
     return 0;
@@ -110,6 +152,7 @@ export async function main(args, config) {
   const logDir = join(config.root, '.melon', 'logs');
   mkdirSync(logDir, { recursive: true });
   const results = [];
+  const excerpts = [];
   for (const c of checks) {
     if (c.needs) {
       const probe = spawnSync(c.needs, { cwd: config.root, shell: true, encoding: 'utf8', env: process.env });
@@ -129,7 +172,9 @@ export async function main(args, config) {
     results.push({ name: c.name, ok });
     console.log(`${ok ? '✓' : '✗'} ${c.name} (${secs}s)`);
     if (!ok) {
-      console.log(failureExcerpt(output).replace(/^/gm, '    '));
+      const excerpt = failureExcerpt(output);
+      excerpts.push(`${c.name}:\n${failureExcerpt(output, { max: 15, tail: 15 })}`);
+      console.log(excerpt.replace(/^/gm, '    '));
       console.log(`    full log: ${log}`);
       if (!args.flags['keep-going'] || r.signal) break;
     }
@@ -139,27 +184,35 @@ export async function main(args, config) {
   const ran = results.filter((r) => r.ok !== null).map((r) => r.name);
   const notRun = results.filter((r) => r.ok === null).map((r) => r.name);
   const passed = failed.length === 0 && results.length === checks.length;
-  const skipped = checks.length - results.length;
-  if (skipped > 0) console.log(`(${skipped} later check(s) not run; --keep-going runs them)`);
+  const stopped = checks.slice(results.length).map((c) => c.name);
+  if (stopped.length) console.log(`(${stopped.length} later check(s) not run; --keep-going runs them)`);
 
   if (args.flags.record) {
-    if (!passed) {
-      console.log('Not recorded: checks failed.');
-    } else if (dirty) {
+    if (dirty) {
       console.log('Not recorded: uncommitted changes. Commit, then run again with --record.');
     } else {
       const sha = git(['rev-parse', 'HEAD'], { cwd: config.root });
-      const mode = full ? 'full' : 'changed';
-      const missed = notRun.length ? `; not run: ${notRun.join(', ')}` : '';
+      const mode = only ? 'only' : full ? 'full' : 'changed';
+      const missing = [...notRun, ...stopped];
+      const parts = [
+        `${mode}: ${ran.join(', ') || 'none'}`,
+        failed.length && `failed: ${failed.join(', ')}`,
+        missing.length && `not run: ${missing.join(', ')}`,
+        skipNote,
+      ].filter(Boolean);
       const load = `load ${loadavg()[0].toFixed(2)} on ${cpus().length} cpus`;
-      comment('pr', args.flags.record, `MELON CHECK: PASS @ ${sha} (${mode}: ${ran.join(', ') || 'none'}${missed}) ${load}\n\n[melon]`);
-      console.log(`Recorded on PR #${args.flags.record} @ ${sha.slice(0, 9)}${notRun.length ? ` (not run: ${notRun.join(', ')}; melon merge will run CI)` : ''}.`);
+      // A FAIL record is evidence of the failure; the gate accepts only PASS.
+      const detail = passed ? '' : `\n\n${boundedExcerpt(excerpts)}`;
+      comment('pr', args.flags.record, `MELON CHECK: ${passed ? 'PASS' : 'FAIL'} @ ${sha} (${parts.join('; ')}) ${load}${detail}\n\n[melon]`);
+      const ci = passed && (notRun.length || skipNote) ? ` (${[notRun.length && `not run: ${notRun.join(', ')}`, skipNote].filter(Boolean).join('; ')}; melon merge will run CI)` : '';
+      console.log(`Recorded ${passed ? 'PASS' : 'FAIL'} on PR #${args.flags.record} @ ${sha.slice(0, 9)}${ci}.`);
     }
   }
   // Always last, so a piped tail still shows the result.
+  const also = skipNote ? `; ${skipNote}` : '';
   if (failed.length) console.log(`melon check: FAIL (${failed.join(', ')})`);
-  else if (skipped) console.log(`melon check: FAIL (stopped; ${skipped} not run)`);
-  else if (notRun.length) console.log(`melon check: INCOMPLETE (${ran.length} passed; not run here: ${notRun.join(', ')})`);
-  else console.log(`melon check: PASS (${ran.length} run)`);
+  else if (stopped.length) console.log(`melon check: FAIL (stopped; ${stopped.length} not run)`);
+  else if (notRun.length) console.log(`melon check: INCOMPLETE (${ran.length} passed; not run here: ${notRun.join(', ')}${also})`);
+  else console.log(`melon check: PASS (${ran.length} run${also})`);
   return passed ? 0 : 1;
 }

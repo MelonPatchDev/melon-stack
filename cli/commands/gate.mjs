@@ -289,8 +289,8 @@ export function evaluate(number, config, { fix = false } = {}) {
     const rec = latestCheck(pr.comments);
     const recorded = rec?.result === 'PASS' && covers(rec.sha, head, cwd, main);
     add(recorded, 'checks recorded for the head', rec ? `${rec.result} @ ${rec.sha.slice(0, 9)} (${rec.mode})` : 'run `melon check --record <pr>`');
-    // A check that couldn't run locally proved nothing: CI runs it instead (melon merge).
-    const notRun = /not run:\s*([^;)]+)/.exec(rec?.mode ?? '')?.[1]?.trim();
+    // A check that couldn't run locally, or was skipped, proved nothing: CI runs it instead (melon merge).
+    const notRun = [...(rec?.mode ?? '').matchAll(/(?:not run|skipped):\s*([^;)]+)/g)].map((m) => m[1].trim()).join(', ');
     if (recorded && notRun) {
       ciNeeded = true;
       warn('every check ran locally', `not run: ${notRun}; melon merge runs CI for this PR`);
