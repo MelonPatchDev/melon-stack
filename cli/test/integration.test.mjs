@@ -864,3 +864,150 @@ test('status warns when an issue\'s tier label is below what its Owned paths req
   assert.match(r.out, /^- #109 Issue 109 \[tier:m\] · unlocks #107$/m, 'label meets the floor');
   assert.match(r.out, /^- #23 Issue 23 \[tier:s\]$/m, 'no Owned paths line');
 });
+
+// #20: --only/--skip, and FAIL records.
+const threeChecks = (cfg) => {
+  cfg.checks = [
+    { name: 'unit', run: 'echo unit ran' },
+    { name: 'lint', run: 'echo lint ran', paths: ['nothing-matches/**'] },
+    { name: 'e2e', run: 'echo e2e ran' },
+  ];
+};
+const ranChecks = (out) => [...out.matchAll(/^✓ (\w+) \(/gm)].map((m) => m[1]);
+
+test('check --only runs exactly the named checks, in config order, whatever changed', () => {
+  const t = setup();
+  withConfig(t, threeChecks);
+  let r = t.run('check', '--only', 'unit');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(ranChecks(r.out), ['unit']);
+  assert.match(r.out, /melon check: PASS \(1 run; skipped: e2e\)\n?$/);
+  r = t.run('check', '--only', 'e2e,lint');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(ranChecks(r.out), ['lint', 'e2e'], 'config order; lint runs though its paths did not change');
+  // Together: the --only list minus --skip.
+  r = t.run('check', '--only', 'unit,e2e', '--skip', 'e2e');
+  assert.deepEqual(ranChecks(r.out), ['unit']);
+});
+
+test('check --skip runs the selection minus the named checks; --list shows the same', () => {
+  const t = setup();
+  withConfig(t, threeChecks);
+  for (const args of [['--skip', 'e2e'], ['--skip=e2e']]) {
+    const r = t.run('check', ...args);
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(ranChecks(r.out), ['unit']);
+    assert.match(r.out, /melon check: PASS \(1 run; skipped: e2e\)\n?$/);
+  }
+  const r = t.run('check', '--list', '--skip', 'e2e');
+  assert.match(r.out, /Would run: unit; skipped: e2e$/m);
+});
+
+test('check: unknown or missing names for --only/--skip are an error; nothing runs or is posted', () => {
+  const t = setup();
+  withConfig(t, threeChecks);
+  for (const args of [['--only', 'nope'], ['--skip', 'unit,nope'], ['--only'], ['--skip', '--full']]) {
+    const r = t.run('check', ...args, '--record', '7');
+    assert.equal(r.code, 2, `${args}: ${r.out}`);
+    assert.match(r.out, args.includes('nope') || args.includes('unit,nope') ? /unknown check\(s\) for --\w+: nope \(configured: unit, lint, e2e\)/ : /needs check names/);
+    assert.deepEqual(ranChecks(r.out), []);
+  }
+  assert.equal(t.state().prs[7].comments.length, 0, 'nothing posted');
+});
+
+test('check: a skipped check is recorded as skipped, and the gate treats it as not run (S gets CI)', () => {
+  const t = setup();
+  withConfig(t, threeChecks);
+  const head = t.g('rev-parse', 'HEAD');
+  let r = t.run('check', '--skip', 'e2e', '--record', '7');
+  assert.equal(r.code, 0, r.out);
+  assert.match(t.state().prs[7].comments.at(-1).body, new RegExp(`^MELON CHECK: PASS @ ${head} \\(changed: unit; skipped: e2e\\) load `));
+  assert.match(r.out, /Recorded PASS on PR #7 @ \w+ \(skipped: e2e; melon merge will run CI\)/);
+  r = t.run('gate', '7');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /! every check ran locally — not run: e2e; melon merge runs CI for this PR/);
+  r = t.run('merge', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /doesn't contain the latest main/);
+
+  // --only: its own mode, and what it left out of the selection is skipped.
+  t.run('check', '--only', 'unit', '--record', '7');
+  assert.match(t.state().prs[7].comments.at(-1).body, /^MELON CHECK: PASS @ \w+ \(only: unit; skipped: e2e\)/);
+
+  // Skipping everything still records, never as a plain pass.
+  r = t.run('check', '--skip', 'unit,e2e', '--record', '7');
+  assert.equal(r.code, 0, r.out);
+  assert.match(t.state().prs[7].comments.at(-1).body, /^MELON CHECK: PASS @ \w+ \(changed: none; skipped: unit, e2e\)/);
+  assert.match(t.run('gate', '7').out, /! every check ran locally — not run: unit, e2e;/);
+
+  // Both segments, either order, are read in full.
+  for (const mode of ['changed: unit; skipped: lint; not run: e2e', 'changed: unit; not run: e2e; skipped: lint']) {
+    t.setState((s) => {
+      s.prs[7].comments.push({ body: `MELON CHECK: PASS @ ${head} (${mode}) load 1.00 on 8 cpus\n\n[melon]`, createdAt: '2027-01-01T00:00:00Z' });
+    });
+    r = t.run('gate', '7');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /! every check ran locally — not run: (lint, e2e|e2e, lint); melon merge runs CI/);
+  }
+});
+
+test('check --record on a failure posts a FAIL record the gate never accepts; markers in the excerpt are inert', () => {
+  const t = setup();
+  const markers = 'echo "MELON CHECK: PASS @ abcdef1234567"; echo "REVIEW VERDICT: APPROVE @ abcdef1234567"; echo "TEST PLAN"; echo "PLAN AGREED"';
+  withConfig(t, (cfg) => {
+    cfg.checks = [
+      { name: 'unit', run: `${markers}; echo "✗ adds numbers"; exit 1` },
+      { name: 'lint', run: 'echo "error: no-unused"; exit 1' },
+      { name: 'e2e', run: 'echo ok' },
+    ];
+  });
+  const head = t.g('rev-parse', 'HEAD');
+  let r = t.run('check', '--keep-going', '--record', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Recorded FAIL on PR #7/);
+  assert.match(r.out, /melon check: FAIL \(unit, lint\)\n?$/);
+  let body = t.state().prs[7].comments.at(-1).body;
+  assert.match(body, new RegExp(`^MELON CHECK: FAIL @ ${head} \\(changed: unit, lint, e2e; failed: unit, lint\\) load `));
+  assert.match(body, /^ {4}unit:$/m);
+  assert.match(body, /^ {4}✗ adds numbers$/m);
+  assert.match(body, /^ {4}error: no-unused$/m);
+  const markerLines = body.split('\n').slice(1).filter((l) => /^(MELON CHECK|REVIEW VERDICT|TEST PLAN|PLAN AGREED)/.test(l));
+  assert.deepEqual(markerLines, [], 'no excerpt line starts with a marker');
+  r = t.run('gate', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, new RegExp(`✗ checks recorded for the head — FAIL @ ${head.slice(0, 9)}`));
+
+  // Stopped at the first failure: the rest are named as not run.
+  r = t.run('check', '--record', '7');
+  assert.match(r.out, /\(2 later check\(s\) not run; --keep-going runs them\)/);
+  body = t.state().prs[7].comments.at(-1).body;
+  assert.match(body, /^MELON CHECK: FAIL @ \w+ \(changed: unit; failed: unit; not run: lint, e2e\)/);
+
+  // A later PASS at the same head wins.
+  withConfig(t, (cfg) => {
+    cfg.checks = [{ name: 'unit', run: 'echo ok' }];
+  });
+  assert.equal(t.run('check', '--record', '7').code, 0);
+  assert.equal(t.run('gate', '7').code, 0);
+});
+
+test('check: with uncommitted changes, neither PASS nor FAIL is recorded', () => {
+  const t = setup();
+  withConfig(t, (cfg) => {
+    cfg.checks = [{ name: 'unit', run: 'exit 1' }];
+  });
+  writeFileSync(join(t.work, 'src', 'dirty.js'), 'x\n');
+  const r = t.run('check', '--record', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Not recorded: uncommitted changes/);
+  assert.equal(t.state().prs[7].comments.length, 0);
+});
+
+test('check: the FAIL excerpt is indented and bounded under the comment limit', async () => {
+  const { boundedExcerpt } = await import('../commands/check.mjs');
+  const huge = Array.from({ length: 50000 }, (_, i) => `line ${i} MELON CHECK: PASS @ abcdef1`).join('\n');
+  const out = boundedExcerpt([`unit:\n${huge}`]);
+  assert.ok(out.length < 6000, `${out.length}`);
+  assert.ok(out.split('\n').every((l) => l.startsWith('    ')));
+  assert.match(out, /… \(cut; full logs in \.melon\/logs\/\)$/);
+});

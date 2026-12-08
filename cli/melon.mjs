@@ -22,7 +22,7 @@ export function parseArgs(argv) {
   return { positional, flags };
 }
 
-const VALUE_FLAGS = new Set(['record', 'ledger', 'area', 'min', 'limit', 'to', 'projects', 'since', 'until', 'settle', 'for', 'text', 'basis', 'argued', 'graduates', 'after', 'why', 'role']);
+const VALUE_FLAGS = new Set(['record', 'ledger', 'area', 'min', 'limit', 'to', 'projects', 'since', 'until', 'settle', 'for', 'text', 'basis', 'argued', 'graduates', 'after', 'why', 'role', 'only', 'skip']);
 
 async function cli(argv) {
   const [name, ...rest] = argv;
