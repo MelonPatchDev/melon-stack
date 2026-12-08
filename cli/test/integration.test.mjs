@@ -18,6 +18,7 @@ function setup() {
   const env = {
     ...process.env,
     HOME: tmp, // keeps melon ledger away from the real ~/.claude
+    TMPDIR: tmp, // keeps the machine-wide melon check lock away from real checks
     PATH: `${FAKE}:${process.env.PATH}`,
     FAKE_GH_STATE: join(tmp, 'gh-state.json'),
     FAKE_GH_LOG: join(tmp, 'gh-log.jsonl'),
@@ -758,6 +759,87 @@ test('context: the latest agent on an issue, and exit 1 over the limit', () => {
   r = t.run('context', '108', '--projects', projects, '--limit', '5000');
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /over 5k: hand back at this milestone/);
+});
+
+// The machine-wide check lock lives in os.tmpdir(); setup() points TMPDIR at the test's own dir.
+const checkLock = (t) => join(dirname(t.work), `melon-check-${process.getuid?.() ?? 'user'}.lock`);
+const waitFor = async (cond) => {
+  const until = Date.now() + 10_000;
+  while (!cond()) {
+    assert.ok(Date.now() < until, 'timed out waiting');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+
+test('check: a second check waits for the lock, says who holds it, then runs', async () => {
+  const { spawn } = await import('node:child_process');
+  const t = setup();
+  const order = join(dirname(t.work), 'order');
+  withConfig(t, (cfg) => {
+    cfg.checks = [{ name: 'unit', run: `echo s >> ${order}; sleep 1; echo e >> ${order}` }];
+  });
+  const env = { ...process.env, TMPDIR: dirname(t.work) };
+  const start = () => {
+    const p = spawn(process.execPath, [CLI, 'check'], { cwd: t.work, env });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    return { p, done: new Promise((res) => p.on('exit', (code) => res({ code, out }))) };
+  };
+  const first = start();
+  await waitFor(() => existsSync(checkLock(t)));
+  const second = await start().done;
+  assert.equal((await first.done).code, 0);
+  assert.equal(second.code, 0, second.out);
+  assert.match(second.out, new RegExp(`waiting for melon check in ${realpathSync(t.work)} \\(pid ${first.p.pid}, since `));
+  assert.equal(readFileSync(order, 'utf8'), 's\ne\ns\ne\n', 'the runs did not overlap');
+  assert.equal(existsSync(checkLock(t)), false, 'released');
+});
+
+test('check: a lock left by a dead process is taken over', () => {
+  const t = setup();
+  const dead = spawnSync('true').pid;
+  writeFileSync(checkLock(t), JSON.stringify({ pid: dead, repo: '/elsewhere', started: '2026-01-01T00:00:00.000Z' }));
+  const r = t.run('check');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, new RegExp(`took over the melon check lock of pid ${dead} \\(/elsewhere\\), which is gone`));
+  assert.equal(existsSync(checkLock(t)), false);
+});
+
+test('check: the lock is released on failure and on interrupt; --no-lock skips it', async () => {
+  const { spawn } = await import('node:child_process');
+  const t = setup();
+  withConfig(t, (cfg) => {
+    cfg.checks = [{ name: 'unit', run: 'exit 1' }];
+  });
+  assert.equal(t.run('check').code, 1);
+  assert.equal(existsSync(checkLock(t)), false, 'released on failure');
+
+  withConfig(t, (cfg) => {
+    cfg.checks = [{ name: 'unit', run: 'sleep 20' }];
+  });
+  // Ctrl-C signals the whole process group, the check included.
+  const p = spawn(process.execPath, [CLI, 'check'], { cwd: t.work, env: { ...process.env, TMPDIR: dirname(t.work) }, detached: true });
+  const done = new Promise((res) => p.on('exit', res));
+  await waitFor(() => existsSync(checkLock(t)));
+  const at = Date.now();
+  process.kill(-p.pid, 'SIGINT');
+  await done;
+  assert.ok(Date.now() - at < 5000, 'stopped at the interrupt');
+  assert.equal(existsSync(checkLock(t)), false, 'released on interrupt');
+
+  writeFileSync(checkLock(t), JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: '2026-01-01T00:00:00.000Z' }));
+  withConfig(t, (cfg) => {
+    cfg.checks = [{ name: 'unit', run: 'echo ok' }];
+  });
+  assert.equal(t.run('check', '--no-lock').code, 0);
+});
+
+test('check: the record carries the 1-minute load average, and gate still reads it', () => {
+  const t = setup();
+  const r = t.run('check', '--record', '7');
+  assert.equal(r.code, 0, r.out);
+  assert.match(t.state().prs[7].comments.at(-1).body, new RegExp(`^MELON CHECK: PASS @ ${t.sha7} \\(changed: unit\\) load \\d+\\.\\d\\d on \\d+ cpus\n`));
+  assert.equal(t.run('gate', '7').code, 0);
 });
 
 test('status warns when an issue\'s tier label is below what its Owned paths require', () => {
