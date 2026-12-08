@@ -73,3 +73,6 @@ A recorded SHA covers the PR head when the head is that commit, or when the PR's
 ## Local state
 - `.melon/logs/<check>.log`: full output of the last `melon check` run (gitignored).
 - `<git common dir>/melon-state.json`: the S-merge counter, shared by every worktree of the repo.
+
+## The vendored copy's manifest
+`melon init` writes `melon-manifest.json` beside `VERSION` in the copy (`tools/melon`, or `--to`): `{ version, files: { <path in the copy>: <git blob id> } }`, for the files that run copied; re-running it rewrites the manifest. `melon gate` finds a copy by this file at the PR head, and doesn't count churn in the copy's changed files whose blob there is the one listed (nor in the manifest itself), and says how many lines that was. Every other changed file in the copy (edited, or not in the manifest) counts in full. The copy's paths still count for `tiers.h`, `tiers.hEdits` and `tiers.m`. A copy without a manifest counts as before.

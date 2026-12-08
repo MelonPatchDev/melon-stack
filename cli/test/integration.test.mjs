@@ -2,7 +2,7 @@
 // "origin" holding refs/pull/<n>/head) and a fake `gh` that keeps state in a JSON file.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -758,4 +758,86 @@ test('context: the latest agent on an issue, and exit 1 over the limit', () => {
   r = t.run('context', '108', '--projects', projects, '--limit', '5000');
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /over 5k: hand back at this milestone/);
+});
+
+test('init writes a manifest of git blob ids for the copy, and re-running rewrites it', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'melon-init-manifest-'));
+  execFileSync('git', ['init', '-q', repo]);
+  const init = () => spawnSync(process.execPath, [CLI, 'init', repo, '--to', 'vendor/melon'], { encoding: 'utf8' });
+  const manifest = () => JSON.parse(readFileSync(join(repo, 'vendor/melon/melon-manifest.json'), 'utf8'));
+  const blob = (rel) => execFileSync('git', ['hash-object', join('vendor/melon', rel)], { cwd: repo, encoding: 'utf8' }).trim();
+
+  assert.equal(init().status, 0);
+  let m = manifest();
+  assert.match(m.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(m.files['melon.mjs'], blob('melon.mjs'));
+  assert.equal(m.files.VERSION, blob('VERSION'));
+  assert.ok(!Object.keys(m.files).some((p) => p.startsWith('test') || p === 'melon-manifest.json'), 'no tests, not itself');
+
+  // A hand edit, then re-running init: the copy is restored and the manifest matches it again.
+  writeFileSync(join(repo, 'vendor/melon/melon.mjs'), '// hand edit\n');
+  writeFileSync(join(repo, 'vendor/melon/stale.mjs'), '// left over from an older version\n');
+  assert.equal(init().status, 0);
+  m = manifest();
+  assert.equal(m.files['melon.mjs'], blob('melon.mjs'));
+  assert.ok(!('stale.mjs' in m.files), 'a file this run did not copy is not listed');
+});
+
+// A PR (#11) whose head adds a vendored copy by `melon init --to vendor/melon`, then `edit` runs on
+// the branch. The fake gh lists the files from git's numstat, as GitHub would.
+function vendoredPr(t, edit = () => {}) {
+  t.g('checkout', '-q', 'main');
+  t.g('checkout', '-qb', '11-vendor');
+  const r = spawnSync(process.execPath, [CLI, 'init', t.work, '--to', 'vendor/melon'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  edit();
+  t.g('add', '-A');
+  t.g('commit', '-qm', 'vendor melon');
+  t.g('push', '-q', 'origin', 'HEAD:refs/pull/11/head');
+  const head = t.g('rev-parse', 'HEAD');
+  const files = t
+    .g('diff', '--numstat', 'main', 'HEAD')
+    .split('\n')
+    .map((l) => l.split('\t'))
+    .map(([a, d, filename]) => ({ filename, status: 'added', additions: Number(a), deletions: Number(d), patch: '' }));
+  t.setState((s) => {
+    s.prs[11] = { ...s.prs[7], number: 11, labels: ['tier:s'], headRefName: '11-vendor', headRefOid: head };
+    s.files[11] = files;
+  });
+  return files;
+}
+
+test('gate: a vendored copy that matches its manifest does not count toward sMaxChurn', () => {
+  const t = setup();
+  vendoredPr(t);
+  const r = t.run('gate', '11');
+  assert.match(r.out, /✓ tier label — tier:s\n/);
+  assert.match(r.out, /✓ vendored copy — vendor\/melon\/ matches its manifest: \d{3,} lines not counted/);
+});
+
+test('gate: a hand-edited file in the vendored copy counts in full', () => {
+  const t = setup();
+  const added = Array.from({ length: 60 }, (_, i) => `// local line ${i}`).join('\n');
+  vendoredPr(t, () => appendFileSync(join(t.work, 'vendor/melon/commands/gate.mjs'), `${added}\n`));
+  const r = t.run('gate', '11');
+  // The copy is new in this PR, so the edited file's every line counts, not only the 60.
+  const lines = readFileSync(join(t.work, 'vendor/melon/commands/gate.mjs'), 'utf8').split('\n').length - 1;
+  assert.match(r.out, new RegExp(`✗ tier label — tier:s is below tier:m \\(${lines} changed lines of code \\(S allows 50\\)\\)`));
+  assert.match(r.out, /! vendored copy — vendor\/melon\/: \d{3,} lines match its manifest and are not counted; differ from it and count: commands\/gate\.mjs/);
+});
+
+test('gate: a file added to the vendored copy, outside its manifest, counts', () => {
+  const t = setup();
+  vendoredPr(t, () => writeFileSync(join(t.work, 'vendor/melon/local.mjs'), `${'// x\n'.repeat(55)}`));
+  const r = t.run('gate', '11');
+  assert.match(r.out, /tier:s is below tier:m \(55 changed lines of code/);
+  assert.match(r.out, /differ from it and count: local\.mjs/);
+});
+
+test('gate: a vendored copy without a manifest counts as before', () => {
+  const t = setup();
+  vendoredPr(t, () => rmSync(join(t.work, 'vendor/melon/melon-manifest.json')));
+  const r = t.run('gate', '11');
+  assert.match(r.out, /✗ tier label — tier:s is below tier:m \(\d{3,} changed lines of code/);
+  assert.doesNotMatch(r.out, /vendored copy/);
 });
