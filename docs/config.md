@@ -69,6 +69,7 @@ Override only what differs, for example `"records": { "ownerList": { "label": "o
 | `Caused by: #<pr>` (or `Regressed in`, `Introduced in`) | a bug issue | merge (tags the fix in the daily log), escapes |
 | `#n` in the order section (the heading that says "order"; the whole body if there's none), outside comments | direction record | status: ready work is listed by first mention; unmentioned ready work is listed apart. `melon direction place` adds `<k>. #n: <why>` there |
 | `<!-- melon:next-decision D<n> -->` | decision-log record | `melon decision add` (the next id; written by it, so ids don't repeat after graduation) |
+| `**Owned paths:** `a`, `b/**`` | work item (the brief) | status: warns when the paths fall under a higher tier (`tiers.h`/`tiers.m`) than the item's label. Paths are the backticked items, or comma-separated; a glob counts when it or its literal part matches a tier glob, or a tier glob's literal part matches it |
 
 A recorded SHA covers the PR head when the head is that commit, or when the PR's only commits since are merges; commits that arrive from `main` by merging it in don't count, so merging `main` doesn't cost a new review.
 
