@@ -8,6 +8,7 @@ S tier: Goal, Done check and Owned paths are enough; add other fields only when 
 **Expected size:** <!-- small | medium | large; medium and large builds hand back at each milestone -->
 **Depends on:** <!-- #n, #m (closed before this can start), or "none" -->
 **Owned paths:** <!-- globs; anything else is a checkpoint -->
+**Copies of this rule:** <!-- for a change to documented behaviour: every other place the rule is stated (other languages, log texts, docs), each owned here or filed as a follow-up before this starts; "none" if none -->
 **Stop point:** <!-- what not to build here, and the interface or fixture to build against instead -->
 **Hotspots it may touch:** <!-- from melon status; "none" if none -->
 **System and long term:** <!-- new state, contracts or data paths this adds, who else they affect, and what it will make hard to change later; "none" if none -->
