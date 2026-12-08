@@ -1,0 +1,32 @@
+{
+  "$comment": "melon-stack builds itself with melon-stack. Field reference: docs/config.md. No CI workflow yet, so no tier needs PR CI and `melon check --record` is the evidence; the M/H review covers the rest.",
+  "mainBranch": "main",
+  "timeZone": "UTC",
+  "checks": [
+    { "name": "test", "run": "npm test" }
+  ],
+  "tiers": {
+    "h": ["cli/lib/rules.mjs"],
+    "hEdits": ["docs/config.md"],
+    "m": [
+      "cli/commands/gate.mjs",
+      "cli/commands/merge.mjs",
+      "cli/lib/**",
+      "skills/melon-mode/**",
+      "agents/**",
+      "templates/**",
+      "melon.config.json",
+      "package.json"
+    ]
+  },
+  "hotspots": [
+    { "name": "orchestrate-playbook", "paths": ["skills/melon-mode/playbooks/orchestrate.md"] },
+    { "name": "build-playbook", "paths": ["skills/melon-mode/playbooks/build.md"] },
+    { "name": "melon-mode", "paths": ["skills/melon-mode/SKILL.md"] }
+  ],
+  "ci": {
+    "requiredFor": [],
+    "batchAfterSMerges": 1000
+  },
+  "areas": ["cli", "skills", "agents", "templates", "docs", "process"]
+}
