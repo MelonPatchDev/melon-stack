@@ -759,3 +759,26 @@ test('context: the latest agent on an issue, and exit 1 over the limit', () => {
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /over 5k: hand back at this milestone/);
 });
+
+test('status warns when an issue\'s tier label is below what its Owned paths require', () => {
+  const t = setup();
+  t.setState((s) => {
+    s.prs[7].state = 'CLOSED';
+    s.prs[9].state = 'CLOSED';
+    s.issues[107].body += '\n**Owned paths:** `src/b.js`, `docs/**`';
+    s.issues[109].body = '**Owned paths:** `src/b.js`'; // tier:m meets the floor
+    s.issues[21].labels.push('status:building');
+    s.issues[21].body = '**Owned paths:** `core/calc.js`';
+    s.issues[22].labels.push('tier:s', 'status:building');
+    s.issues[22].body = '**Owned paths:** `src/**`'; // a glob wider than the M path
+    s.issues[23].labels = ['tier:s', 'status:building'];
+    s.issues[23].body = 'no owned paths line';
+  });
+  const r = t.run('status', '--no-slots');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /- #107 Issue 107 \[tier:s\] · waits on #109 · WARN label says s, paths say m \(src\/b\.js\)$/m);
+  assert.match(r.out, /- #21 .* · WARN label says s, paths say h \(core\/calc\.js\)$/m);
+  assert.match(r.out, /- #22 .* · WARN label says s, paths say m \(src\/\*\* overlaps src\/b\.js\)$/m);
+  assert.match(r.out, /^- #109 Issue 109 \[tier:m\] · unlocks #107$/m, 'label meets the floor');
+  assert.match(r.out, /^- #23 Issue 23 \[tier:s\]$/m, 'no Owned paths line');
+});
