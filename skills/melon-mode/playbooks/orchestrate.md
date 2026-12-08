@@ -27,6 +27,7 @@
 4. After any context compaction, re-read the direction record, `melon status` and your last hand-off before acting.
 
 ## 1. Choose the next work
+- **A tracker has one orchestrator at a time.** Multi-orchestrator claims aren't supported.
 - Take the order in the direction record. `melon status` lists what's **ready** (every `Depends on:` closed), in that order, and what each item unlocks. Fill up to **3 builders** on parallel work. It's a rolling priority order, not lockstep batches: whenever a builder frees up, start the highest-priority ready issue.
 - **Ready, not in direction yet** (a designer may file work while you run): before starting anything, place each item with `melon direction place #n --why "…" [--after #m]`, or say in the record why it waits. The brief's **Asked for** line carries the urgency the requester stated; it's input, not an order.
 - `melon status` shows the hotspots and migration each open PR holds. Don't start an issue that would modify a held hotspot, and allow **one migration in flight**.
