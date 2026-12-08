@@ -51,7 +51,7 @@ Override only what differs, for example `"records": { "ownerList": { "label": "o
 ## Markers the CLI reads
 | Marker (first line of a comment) | Posted by | Read by |
 |---|---|---|
-| `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>])` | `melon check --record` | gate (S tier; `not run` means merge runs CI) |
+| `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>]) load <1-min avg> on <n> cpus` | `melon check --record` | gate (S tier; `not run` means merge runs CI) |
 | `TEST PLAN` | reviewer, on the issue or PR | gate (M/H) |
 | `PLAN AGREED` | builder | gate (H) |
 | `REVIEW VERDICT: APPROVE @ <sha>` / `CHANGES @ <sha> (<n> blocking)` | reviewer, on the PR | gate (M/H); the latest counts. ledger reads the blocking count |
@@ -72,4 +72,5 @@ A recorded SHA covers the PR head when the head is that commit, or when the PR's
 
 ## Local state
 - `.melon/logs/<check>.log`: full output of the last `melon check` run (gitignored).
+- `<os temp dir>/melon-check-<uid>.lock`: the machine-wide `melon check` lock (`{ pid, repo, started }`), one per user, shared by every repo; a second check waits for it, and a lock whose pid is gone is taken over. `--no-lock` skips it.
 - `<git common dir>/melon-state.json`: the S-merge counter, shared by every worktree of the repo.
