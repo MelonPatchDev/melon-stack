@@ -809,10 +809,50 @@ function vendoredPr(t, edit = () => {}) {
 
 test('gate: a vendored copy that matches its manifest does not count toward sMaxChurn', () => {
   const t = setup();
-  vendoredPr(t);
+  const files = vendoredPr(t);
+  // Every changed line of the copy except docs, which churnIgnore already leaves out.
+  const n = files.filter((f) => !f.filename.endsWith('.md')).reduce((sum, f) => sum + f.additions + f.deletions, 0);
+  assert.ok(n > 50);
   const r = t.run('gate', '11');
   assert.match(r.out, /✓ tier label — tier:s\n/);
-  assert.match(r.out, /✓ vendored copy — vendor\/melon\/ matches its manifest: \d{3,} lines not counted/);
+  assert.match(r.out, new RegExp(`✓ vendored copy — vendor/melon/ matches its manifest: ${n} lines not counted`));
+});
+
+test('gate: a repo that lists the vendored copy on its M list still gets M for a refresh', () => {
+  const t = setup();
+  const cfg = JSON.parse(readFileSync(join(t.work, 'melon.config.json'), 'utf8'));
+  vendoredPr(t, () => writeFileSync(join(t.work, 'melon.config.json'), JSON.stringify({ ...cfg, tiers: { ...cfg.tiers, m: ['vendor/**'] } })));
+  t.g('checkout', '-q', '11-vendor'); // the gate reads the config from the working tree
+  const r = t.run('gate', '11');
+  assert.match(r.out, /✗ tier label — tier:s is below tier:m \(vendor\/melon\/VERSION \(M path\)/);
+  assert.doesNotMatch(r.out, /changed lines of code/);
+});
+
+test('gate: a malformed manifest, or one naming paths outside its copy, hides nothing', () => {
+  const t = setup();
+  const aBlob = t.g('rev-parse', 'main:src/a.js');
+  vendoredPr(t, () => {
+    writeFileSync(join(t.work, 'src', 'a.js'), `${'// x\n'.repeat(55)}`);
+    const m = JSON.parse(readFileSync(join(t.work, 'vendor/melon/melon-manifest.json'), 'utf8'));
+    m.files['../../src/a.js'] = aBlob;
+    m.files['/src/a.js'] = aBlob;
+    writeFileSync(join(t.work, 'vendor/melon/melon-manifest.json'), JSON.stringify(m));
+  });
+  let r = t.run('gate', '11');
+  assert.match(r.out, /tier:s is below tier:m \(56 changed lines of code/, 'src/a.js counts (55 added, 1 deleted)');
+  assert.match(r.out, /✓ vendored copy — vendor\/melon\/ matches its manifest/);
+
+  t.g('checkout', '-q', '11-vendor');
+  writeFileSync(join(t.work, 'vendor/melon/melon-manifest.json'), '{ not json');
+  t.g('commit', '-qam', 'break the manifest');
+  t.g('push', '-q', '-f', 'origin', 'HEAD:refs/pull/11/head');
+  const head = t.g('rev-parse', 'HEAD');
+  t.setState((s) => {
+    s.prs[11].headRefOid = head;
+  });
+  r = t.run('gate', '11');
+  assert.match(r.out, /✗ tier label — tier:s is below tier:m \(\d{3,} changed lines of code/);
+  assert.doesNotMatch(r.out, /vendored copy/);
 });
 
 test('gate: a hand-edited file in the vendored copy counts in full', () => {
