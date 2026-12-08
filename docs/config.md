@@ -51,11 +51,13 @@ Override only what differs, for example `"records": { "ownerList": { "label": "o
 ## Markers the CLI reads
 | Marker (first line of a comment) | Posted by | Read by |
 |---|---|---|
-| `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>]) load <1-min avg> on <n> cpus` | `melon check --record` | gate (S tier; `not run` means merge runs CI) |
+| `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>])` | `melon check --record` | gate (S tier; `not run` means merge runs CI) |
 | `TEST PLAN` | reviewer, on the issue or PR | gate (M/H) |
 | `PLAN AGREED` | builder | gate (H) |
 | `REVIEW VERDICT: APPROVE @ <sha>` / `CHANGES @ <sha> (<n> blocking)` | reviewer, on the PR | gate (M/H); the latest counts. ledger reads the blocking count |
 | `RUNNING <job> #n` | an agent's last line while its own long job runs | the orchestrator: not a hand-back, nothing to do |
+
+`melon check --record` ends the `MELON CHECK` line with the machine's load after the parenthesis (`load <1-min avg> on <n> cpus`); readers ignore it.
 
 ## Lines the CLI reads in bodies
 | Line | Where | Read by |
