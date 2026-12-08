@@ -1,23 +1,56 @@
 // melon status: the live board, built from the tracker. Nobody maintains a status table by hand.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { matchesAny } from '../lib/glob.mjs';
 import { getPrFiles, listOpenIssues, listOpenPrs } from '../lib/github.mjs';
 import { directionOrder, readiness, record, recordLabels } from '../lib/records.mjs';
-import { addsMigration, closedIssues, hotspotsHeld, labelLine, tierFromLabels } from '../lib/rules.mjs';
+import { addsMigration, closedIssues, hotspotsHeld, labelLine, TIERS, tierFromLabels } from '../lib/rules.mjs';
 import { ghJson } from '../lib/sh.mjs';
 
 export const help = `melon status [--no-slots]
   In-flight PRs (tier, draft/ready, hotspots held, migration, stale), then work items:
   ready to start (every "Depends on: #n" closed), waiting on dependencies, building, blocked,
   needs-owner, and open issues with no tier. Each ready item shows what it unlocks.
+  An item whose brief's "Owned paths:" fall under a higher tier than its label is flagged WARN.
   Ready items are listed in the order the direction record first mentions them; ready items it
   doesn't mention yet are listed apart, for the orchestrator to place.
   Record issues (decision log, owner list, direction, daily log) are left out.
   --no-slots  skip the per-PR file reads (faster; no hotspot/migration tags)`;
 
+const rank = (t) => TIERS.indexOf(t);
 const days = (iso) => (Date.now() - Date.parse(iso)) / 86_400_000;
 const tierOf = (labels) => tierFromLabels(labels).tier ?? '?';
 const refs = (ns) => ns.map((n) => `#${n}`).join(' ');
+
+/** A glob's literal part: everything before its first wildcard. */
+const literal = (glob) => glob.split(/[*?{]/)[0];
+
+/**
+ * The tier an issue's `**Owned paths:**` line asks for, when it's above the tier label; null otherwise.
+ * Owned paths are globs, so overlap is approximate: an owned path counts when it (or its literal part)
+ * matches an `h`/`m` glob, or when an `h`/`m` glob's literal part matches it. `hEdits` is left out:
+ * a brief can't say whether a path is appended to or edited.
+ */
+export function tierWarning(body, labels, tiers) {
+  const label = tierFromLabels(labels).tier;
+  const owned = labelLine(body, 'Owned paths');
+  if (!label || !owned) return null;
+  const quoted = [...owned.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim());
+  const paths = quoted.length ? quoted : owned.split(',').map((p) => p.trim().split(/\s/)[0]).filter(Boolean);
+  for (const tier of ['h', 'm']) {
+    if (rank(tier) <= rank(label)) break;
+    for (const path of paths) {
+      for (const glob of tiers[tier] ?? []) {
+        let why = null;
+        if (matchesAny(path, [glob])) why = path;
+        else if (matchesAny(literal(path), [glob])) why = `${path} under ${glob}`;
+        else if (matchesAny(literal(glob), [path])) why = `${path} overlaps ${glob}`;
+        if (why) return `label says ${label}, paths say ${tier} (${why})`;
+      }
+    }
+  }
+  return null;
+}
 
 /** The direction record's body, or null when it can't be read (so no order is applied). */
 function directionBody(config, openIssues) {
@@ -73,7 +106,8 @@ export function main(args, config) {
   const line = (i, extra = '') => {
     const area = i.labels.find((l) => l.startsWith('area:'));
     const opens = unlocks.get(i.number);
-    return `- #${i.number} ${i.title} [tier:${tierOf(i.labels)}${area ? `, ${area}` : ''}]${extra}${opens?.length ? ` · unlocks ${refs(opens)}` : ''}`;
+    const warn = tierWarning(i.body, i.labels, config.tiers);
+    return `- #${i.number} ${i.title} [tier:${tierOf(i.labels)}${area ? `, ${area}` : ''}]${extra}${opens?.length ? ` · unlocks ${refs(opens)}` : ''}${warn ? ` · WARN ${warn}` : ''}`;
   };
   const isReadyLabel = (i) => i.labels.includes('status:ready') && !inPr.has(i.number);
   const readyNow = ready.filter(isReadyLabel);
