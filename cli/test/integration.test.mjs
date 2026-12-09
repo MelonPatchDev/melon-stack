@@ -1133,3 +1133,73 @@ test('check: the FAIL excerpt is indented and bounded under the comment limit', 
   assert.ok(out.split('\n').every((l) => l.startsWith('    ')));
   assert.match(out, /… \(cut; full logs in \.melon\/logs\/\)$/);
 });
+
+// focus agrees with the gate: vendored files that match the manifest are left out (#29). The
+// repo lists the copy on its `list` tier paths (systemic by default), so every file focus keeps
+// from it is a focus file.
+function vendoredFocus(t, edit = () => {}, list = 'h') {
+  const cfg = JSON.parse(readFileSync(join(t.work, 'melon.config.json'), 'utf8'));
+  const files = vendoredPr(t, () => {
+    writeFileSync(join(t.work, 'melon.config.json'), JSON.stringify({ ...cfg, tiers: { ...cfg.tiers, [list]: ['vendor/**'] } }));
+    edit();
+  });
+  t.g('checkout', '-q', '11-vendor'); // focus reads the config from the working tree
+  return { files, r: t.run('focus', '11') };
+}
+const copyFiles = (files) => files.filter((f) => f.filename.startsWith('vendor/melon/'));
+
+test('focus: a PR that only refreshes a vendored copy lists no file of it, and counts none of its lines', () => {
+  const t = setup();
+  const { files, r } = vendoredFocus(t);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /the change alone needs tier:h/, 'the copy keeps its path floor, as in the gate');
+  assert.match(r.out, new RegExp(`Vendored copy vendor/melon/ matches its manifest: ${copyFiles(files).length} files not listed`));
+  assert.match(r.out, /No focus files/);
+  // melon.config.json alone: one line rewritten.
+  assert.match(r.out, /Skim \(1 files, 2 code lines\): melon\.config\.json\n/);
+  assert.doesNotMatch(r.out, /vendor\/melon\/[\w./-]+\.\w+/, 'no vendored file is named');
+});
+
+test('focus: a hand-edited file, or one added outside the manifest, is still a focus file', () => {
+  const t = setup();
+  const { r } = vendoredFocus(t, () => {
+    appendFileSync(join(t.work, 'vendor/melon/commands/gate.mjs'), '// local\n');
+    writeFileSync(join(t.work, 'vendor/melon/local.mjs'), '// x\n'.repeat(5));
+  });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Focus \(2; read in depth\):\n/);
+  assert.match(r.out, /- vendor\/melon\/commands\/gate\.mjs \(\d{3,} lines; systemic path\)\n/);
+  assert.match(r.out, /- vendor\/melon\/local\.mjs \(5 lines; systemic path\)\n/);
+  assert.match(r.out, /Vendored copy vendor\/melon\/ matches its manifest: \d+ files not listed/);
+});
+
+test('focus: without a manifest, or with a malformed one, the copy counts as before', () => {
+  for (const edit of [
+    (t) => rmSync(join(t.work, 'vendor/melon/melon-manifest.json')),
+    (t) => writeFileSync(join(t.work, 'vendor/melon/melon-manifest.json'), '{ not json'),
+  ]) {
+    const t = setup();
+    const { files, r } = vendoredFocus(t, () => edit(t));
+    assert.equal(r.code, 0, r.out);
+    assert.doesNotMatch(r.out, /Vendored copy/);
+    assert.match(r.out, new RegExp(`Focus \\(${copyFiles(files).length}; read in depth\\)`));
+    assert.match(r.out, /- vendor\/melon\/commands\/gate\.mjs \(\d+ lines; systemic path\)/);
+  }
+});
+
+test('focus: its tier line agrees with the gate for a copy on the M list', () => {
+  const t = setup();
+  const { r } = vendoredFocus(t, () => {}, 'm');
+  assert.match(r.out, /the change alone needs tier:m\./);
+  assert.match(t.run('gate', '11').out, /tier:s is below tier:m \(vendor\/melon\/VERSION \(M path\)/);
+});
+
+test('focus: when the PR head cannot be fetched it still lists every file, counting all', () => {
+  const t = setup();
+  vendoredFocus(t);
+  t.g('push', '-q', 'origin', ':refs/pull/11/head');
+  const r = t.run('focus', '11');
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /Vendored copy/);
+  assert.match(r.out, /- vendor\/melon\/commands\/gate\.mjs \(\d+ lines; systemic path\)/);
+});

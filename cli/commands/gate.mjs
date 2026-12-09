@@ -20,7 +20,7 @@ import {
 } from '../lib/rules.mjs';
 import { graduations, graduationTarget } from '../lib/records.mjs';
 import { gh, tryRun } from '../lib/sh.mjs';
-import { MANIFEST_FILE } from './init.mjs';
+import { vendoredCopies } from '../lib/vendored.mjs';
 import { readDecisionLog } from './records.mjs';
 
 export const help = `melon gate <pr> [--fix] [--json]
@@ -77,46 +77,6 @@ function reviewerAge(comments) {
   return minutes < REVIEWER_CACHE_MINUTES
     ? `; reviewer last posted ${age} ago: resume it`
     : `; reviewer last posted ${age} ago: launch a fresh one with the TEST PLAN link`;
-}
-
-/**
- * Vendored CLI copies (melon init) the PR touches, found by their manifest at the head. For each:
- * `match`, the changed files whose blob at the head is the one the manifest lists (and the
- * manifest itself), and `differ`, every other changed file in the copy. A copy without a manifest
- * isn't found, so its files count as before.
- */
-function vendoredCopies(files, head, cwd) {
-  const dirs = new Set(files.flatMap((f) => f.path.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))));
-  if (!dirs.size) return [];
-  const listed = tryRun('git', ['ls-tree', '-z', '--name-only', head, '--', ...[...dirs].map((d) => `${d}/${MANIFEST_FILE}`)], { cwd });
-  if (listed.status !== 0) return [];
-  const copies = [];
-  for (const manifestPath of listed.stdout.split('\0').filter(Boolean)) {
-    const dir = manifestPath.slice(0, -MANIFEST_FILE.length - 1);
-    let manifest;
-    try {
-      manifest = JSON.parse(fileAt(head, manifestPath, cwd));
-    } catch {
-      continue;
-    }
-    if (typeof manifest?.files !== 'object' || manifest.files === null) continue;
-    const tree = tryRun('git', ['ls-tree', '-r', '-z', head, '--', `${dir}/`], { cwd });
-    const blobs = new Map(
-      tree.stdout.split('\0').filter(Boolean).map((entry) => {
-        const [meta, path] = entry.split('\t');
-        return [path, meta.split(' ')[2]];
-      }),
-    );
-    const match = [];
-    const differ = [];
-    for (const f of files.filter((x) => x.path.startsWith(`${dir}/`))) {
-      const listedBlob = manifest.files[f.path.slice(dir.length + 1)];
-      if (f.path === manifestPath || (listedBlob && listedBlob === blobs.get(f.path))) match.push(f);
-      else differ.push(f);
-    }
-    copies.push({ dir, match, differ });
-  }
-  return copies;
 }
 
 /** The file's text at `head`, or null when it isn't there. */
@@ -188,11 +148,8 @@ export function evaluate(number, config, { fix = false } = {}) {
 
   // Tier: one label, never below what the change requires (paths, edits, churn, hotspots).
   // Files in a vendored copy that still match its manifest were reviewed upstream: their lines
-  // don't count as churn, but its paths still count for the h/m lists. Paths with glob
-  // characters can't be listed as globs, so they count.
-  const copies = fetched.status === 0 ? vendoredCopies(files, head, cwd) : [];
-  const matched = copies.flatMap((c) => c.match).filter((f) => !/[*?{]/.test(f.path));
-  const tiers = matched.length ? { ...config.tiers, churnIgnore: [...(config.tiers.churnIgnore ?? []), ...matched.map((f) => f.path)] } : config.tiers;
+  // don't count as churn, but its paths still count for the h/m lists.
+  const { copies, matched, tiers } = fetched.status === 0 ? vendoredCopies(files, head, cwd, config.tiers) : { copies: [], matched: [], tiers: config.tiers };
   const held = hotspotsHeld(files, config.hotspots);
   const { tier: need, reasons } = requiredTier(files, tiers, { heldHotspots: held });
   const { tier: labelled, count } = tierFromLabels(pr.labels);
