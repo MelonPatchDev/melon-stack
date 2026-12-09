@@ -24,8 +24,10 @@ export const help = `melon check [--full] [--only <a,b>] [--skip <a,b>] [--keep-
   --record <pr>  with a clean tree, post "MELON CHECK: PASS @ <sha>" on the PR (S-tier evidence
                  for melon gate). Checks that couldn't run, or were skipped, are listed in it, and
                  melon merge then runs CI for the PR instead of trusting the local run. On a
-                 failure it posts "MELON CHECK: FAIL @ <sha>" naming the failing checks, with an
-                 excerpt; the gate never accepts it.
+                 failure it posts "MELON CHECK: FAIL @ <sha>" naming the failing checks; the gate
+                 never accepts it. Their output stays local unless check.recordExcerpt is true,
+                 which adds an indented, bounded excerpt.
+  Check names may not contain , ; ( ) or a line break (they would break the record): exit 2.
   --list         print which checks would run, and why, without running them
   --no-lock      don't wait for, or take, the machine-wide lock`;
 
@@ -120,7 +122,19 @@ export function boundedExcerpt(excerpts, maxChars = 4000) {
   return text.replace(/^/gm, '    ');
 }
 
+/** Characters that would break the MELON CHECK record the gate parses. */
+// Line breaks include \r, U+2028 and U+2029: JS's multiline ^ starts a line after each.
+const BAD_NAME = /[,;()\r\n\u2028\u2029]/;
+
+/** A name with every line break visible. */
+const quoted = (n) => JSON.stringify(String(n)).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+
 export async function main(args, config) {
+  const bad = config.checks.map((c) => c.name).filter((n) => BAD_NAME.test(String(n)));
+  if (bad.length) {
+    console.log(`check name(s) ${bad.map(quoted).join(', ')} contain , ; ( ) or a line break, which break the MELON CHECK record; rename them in melon.config.json`);
+    return 2;
+  }
   const full = args.flags.full === true;
   const { paths, dirty } = changedPaths(config);
   const selected = selectChecks(config.checks, paths, { full, docsOnlyGlobs: config.docsOnly });
@@ -165,7 +179,8 @@ export async function main(args, config) {
     const started = Date.now();
     const r = spawnSync(c.run, { cwd: config.root, shell: true, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: process.env });
     const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
-    const log = join(logDir, `${c.name}.log`);
+    // Encoded, so a name with / (or ..) stays one file in the log dir.
+    const log = join(logDir, `${encodeURIComponent(c.name)}.log`);
     writeFileSync(log, output);
     const secs = ((Date.now() - started) / 1000).toFixed(1);
     const ok = r.status === 0;
@@ -201,8 +216,13 @@ export async function main(args, config) {
         skipNote,
       ].filter(Boolean);
       const load = `load ${loadavg()[0].toFixed(2)} on ${cpus().length} cpus`;
-      // A FAIL record is evidence of the failure; the gate accepts only PASS.
-      const detail = passed ? '' : `\n\n${boundedExcerpt(excerpts)}`;
+      // A FAIL record is evidence of the failure; the gate accepts only PASS. Output can carry
+      // secrets, so it's posted only when the repo opts in; the console above already has it.
+      const detail = passed
+        ? ''
+        : config.check.recordExcerpt === true
+          ? `\n\n${boundedExcerpt(excerpts)}`
+          : '\n\nOutput not posted: check.recordExcerpt is off. Run melon check locally, or see .melon/logs/.';
       comment('pr', args.flags.record, `MELON CHECK: ${passed ? 'PASS' : 'FAIL'} @ ${sha} (${parts.join('; ')}) ${load}${detail}\n\n[melon]`);
       const ci = passed && (notRun.length || skipNote) ? ` (${[notRun.length && `not run: ${notRun.join(', ')}`, skipNote].filter(Boolean).join('; ')}; melon merge will run CI)` : '';
       console.log(`Recorded ${passed ? 'PASS' : 'FAIL'} on PR #${args.flags.record} @ ${sha.slice(0, 9)}${ci}.`);

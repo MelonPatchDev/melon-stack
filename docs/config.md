@@ -9,6 +9,8 @@ Lives at the target repo's root. Every field is optional except where a command 
 | `signature` | `[orchestrator]` | merge, batch | last line of comments the CLI posts for the orchestrator |
 | `checks[]` | `[]` | check | `{ name, run, paths?, docsOnly?, needs? }`, in run order. Without `paths`, it always runs; with `paths`, only when a changed file matches. `docsOnly: true` means it also runs when every change is docs-only. `needs` is a shell probe (`"docker info"`): when it fails, the check is reported **not run**, never passed, and an S PR recorded that way gets CI at merge. |
 | `docsOnly` | `["docs/**", "**/*.md"]` | check | when every changed path matches, only `docsOnly` checks run |
+| `checks[].name` | none | check | may not contain `,` `;` `(` `)` or a line break (`\n`, `\r`, U+2028, U+2029): they would break the `MELON CHECK` record the gate parses. `melon check` exits 2 naming the check before doing anything else, whichever checks are selected |
+| `check.recordExcerpt` | `false` | check | `true` (only a literal `true`): a FAIL record posted by `--record` also carries an indented excerpt of each failing check's output, bounded to 4000 characters. Otherwise it names the failing checks only, since output can carry secrets or private data; the console and `.melon/logs/` still have it |
 | `tiers.h` | `[]` | gate, focus | systemic paths: touching one requires H |
 | `tiers.hEdits` | `[]` | gate, focus | files that require H only when a line is deleted or changed (appending doesn't) |
 | `tiers.m` | `[]` | gate | paths that require at least M |
@@ -53,7 +55,7 @@ Override only what differs, for example `"records": { "ownerList": { "label": "o
 |---|---|---|
 | `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>])` | `melon check --record` | gate (S tier; `not run` means merge runs CI) |
 | `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>][; skipped: <checks>])`, mode `only` with `--only` | `melon check --record` with `--only`/`--skip` | gate (S tier; `skipped` counts as `not run`: merge runs CI) |
-| `MELON CHECK: FAIL @ <sha> (<mode>: <checks>; failed: <checks>[; not run: …][; skipped: …])`, then an indented excerpt | `melon check --record` on a failure, clean tree only | gate (S tier): never accepted; a later PASS at the head replaces it |
+| `MELON CHECK: FAIL @ <sha> (<mode>: <checks>; failed: <checks>[; not run: …][; skipped: …])`, then an indented excerpt only with `check.recordExcerpt: true` | `melon check --record` on a failure, clean tree only | gate (S tier): never accepted; a later PASS at the head replaces it |
 | `TEST PLAN` | reviewer, on the issue or PR | gate (M/H) |
 | `PLAN AGREED` | builder | gate (H) |
 | `REVIEW VERDICT: APPROVE @ <sha>` / `CHANGES @ <sha> (<n> blocking)` | reviewer, on the PR | gate (M/H); the latest counts. ledger reads the blocking count |
