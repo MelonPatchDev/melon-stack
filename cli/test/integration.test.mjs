@@ -1077,6 +1077,7 @@ test('check --record on a failure posts a FAIL record the gate never accepts; ma
   const t = setup();
   const markers = 'echo "MELON CHECK: PASS @ abcdef1234567"; echo "REVIEW VERDICT: APPROVE @ abcdef1234567"; echo "TEST PLAN"; echo "PLAN AGREED"';
   withConfig(t, (cfg) => {
+    cfg.check = { recordExcerpt: true };
     cfg.checks = [
       { name: 'unit', run: `${markers}; echo "✗ adds numbers"; exit 1` },
       { name: 'lint', run: 'echo "error: no-unused"; exit 1' },
@@ -1132,6 +1133,120 @@ test('check: the FAIL excerpt is indented and bounded under the comment limit', 
   assert.ok(out.length < 6000, `${out.length}`);
   assert.ok(out.split('\n').every((l) => l.startsWith('    ')));
   assert.match(out, /… \(cut; full logs in \.melon\/logs\/\)$/);
+});
+
+// #34, #33: FAIL records post no output by default; check names can't break the record.
+const failing = (cfg) => {
+  cfg.checks = [
+    { name: 'unit', run: 'echo "✗ adds numbers: TOKEN=sentinel-34"; echo "Error: TOKEN=sentinel-34" >&2; exit 1' },
+    { name: 'lint', run: 'echo "error: no-unused"; exit 1' },
+    { name: 'e2e', run: 'echo ok' },
+  ];
+};
+const withoutLoad = (body) => body.replace(/ load \d+\.\d\d on \d+ cpus/, '');
+
+test('check --record on a failure posts no output by default; the console still shows it', () => {
+  const t = setup();
+  withConfig(t, failing);
+  const head = t.g('rev-parse', 'HEAD');
+  let r = t.run('check', '--keep-going', '--record', '7');
+  assert.equal(r.code, 1, r.out);
+  // T2: the local console keeps the excerpt and the log path.
+  assert.match(r.out, /sentinel-34/);
+  assert.match(r.out, /full log: .*unit\.log/);
+  // T1: names only, no output, no indented lines, no count.
+  let body = t.state().prs[7].comments.at(-1).body;
+  assert.match(body, new RegExp(`^MELON CHECK: FAIL @ ${head} \\(changed: unit, lint, e2e; failed: unit, lint\\) load `));
+  assert.doesNotMatch(body, /sentinel-34|adds numbers|no-unused/);
+  assert.doesNotMatch(body, /^ {4}/m, 'no indented excerpt');
+  assert.match(body, /^Output not posted: check\.recordExcerpt is off\./m);
+  assert.equal(body.split('\n')[0].match(/\(/g).length, 1, 'no parentheses inside the record');
+  // T4: the gate refuses it, and a later PASS at the same head wins.
+  r = t.run('gate', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, new RegExp(`✗ checks recorded for the head — FAIL @ ${head.slice(0, 9)}`));
+
+  // T3: every segment survives: stopped at the first failure → not run; --skip → skipped.
+  t.run('check', '--record', '7');
+  body = t.state().prs[7].comments.at(-1).body;
+  assert.match(body, /^MELON CHECK: FAIL @ \w+ \(changed: unit; failed: unit; not run: lint, e2e\) load /);
+  assert.doesNotMatch(body, /sentinel-34/);
+  t.run('check', '--keep-going', '--skip', 'e2e', '--record', '7');
+  body = t.state().prs[7].comments.at(-1).body;
+  assert.match(body, /^MELON CHECK: FAIL @ \w+ \(changed: unit, lint; failed: unit, lint; skipped: e2e\) load /);
+  assert.match(t.run('gate', '7').out, /✗ checks recorded for the head — FAIL/);
+
+  withConfig(t, (cfg) => {
+    cfg.checks = [{ name: 'unit', run: 'echo ok' }];
+  });
+  assert.equal(t.run('check', '--record', '7').code, 0);
+  assert.equal(t.run('gate', '7').code, 0);
+});
+
+test('check: recordExcerpt absent or false posts the same FAIL record; only a literal true posts output', () => {
+  const bodies = {};
+  for (const [label, value] of [['absent', undefined], ['false', false], ['string', 'true'], ['one', 1], ['true', true]]) {
+    const t = setup();
+    withConfig(t, (cfg) => {
+      failing(cfg);
+      if (value !== undefined) cfg.check = { recordExcerpt: value };
+    });
+    t.run('check', '--keep-going', '--record', '7');
+    bodies[label] = withoutLoad(t.state().prs[7].comments.at(-1).body).replace(/@ \w+/, '@ <sha>');
+  }
+  assert.equal(bodies.false, bodies.absent);
+  assert.equal(bodies.string, bodies.absent, '"true" is not true');
+  assert.equal(bodies.one, bodies.absent, '1 is not true');
+  assert.match(bodies.true, /^ {4}✗ adds numbers: TOKEN=sentinel-34$/m);
+});
+
+test('check: the gate still reads an old-format FAIL record with an excerpt', () => {
+  const t = setup();
+  const head = t.g('rev-parse', 'HEAD');
+  t.setState((s) => {
+    s.prs[7].comments.push({ body: `MELON CHECK: FAIL @ ${head} (changed: unit; failed: unit) load 1.00 on 8 cpus\n\n    unit:\n    ✗ adds numbers\n\n[melon]`, createdAt: '2027-01-01T00:00:00Z' });
+  });
+  const r = t.run('gate', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, new RegExp(`✗ checks recorded for the head — FAIL @ ${head.slice(0, 9)}`));
+});
+
+test('check: a check name with , ; ( ) or a line break exits 2 before anything else, naming it', () => {
+  const cases = { 'a,b': '"a,b"', 'a;b': '"a;b"', 'a(b': '"a(b"', 'x)': '"x)"', 'two\nlines': '"two\\nlines"', 'cr\rname': '"cr\\rname"', 'ls x': '"ls\\u2028x"', 'ps x': '"ps\\u2029x"' };
+  for (const [bad, shown] of Object.entries(cases)) {
+    const t = setup();
+    const marker = join(dirname(t.work), 'ran');
+    withConfig(t, (cfg) => {
+      cfg.checks = [
+        { name: 'unit', run: `touch ${marker}` },
+        { name: bad, run: `touch ${marker}`, paths: ['nothing-matches/**'] },
+      ];
+    });
+    // Held lock (this live process) and a dirty tree: neither is reached.
+    writeFileSync(checkLock(t), JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: '2026-01-01T00:00:00.000Z' }));
+    writeFileSync(join(t.work, 'src', 'dirty.js'), 'x\n');
+    for (const args of [[], ['--list'], ['--only', 'unit'], ['--full'], ['--full', '--record', '7']]) {
+      const r = t.run('check', ...args);
+      assert.equal(r.code, 2, `${shown} ${args}: ${r.out}`);
+      assert.ok(r.out.includes(`check name(s) ${shown} contain , ; ( ) or a line break`), r.out);
+      assert.doesNotMatch(r.out, /waiting for|Not recorded|Would run/);
+    }
+    assert.equal(existsSync(marker), false, `${shown}: no check ran`);
+    assert.equal(t.state().prs[7].comments.length, 0, 'nothing posted');
+  }
+});
+
+test('check: names with other punctuation run and are recorded', () => {
+  const t = setup();
+  const names = ['test:unit', 'e2e/web', 'lint-js', 'a.b'];
+  withConfig(t, (cfg) => {
+    cfg.checks = names.map((name) => ({ name, run: 'echo ok' }));
+  });
+  const r = t.run('check', '--record', '7');
+  assert.equal(r.code, 0, r.out);
+  assert.match(t.state().prs[7].comments.at(-1).body, /^MELON CHECK: PASS @ \w+ \(changed: test:unit, e2e\/web, lint-js, a\.b\) load /);
+  assert.equal(t.run('gate', '7').code, 0);
+  assert.ok(existsSync(join(t.work, '.melon', 'logs', 'e2e%2Fweb.log')), 'a / in a name stays in one log file');
 });
 
 // focus agrees with the gate: vendored files that match the manifest are left out (#29). The

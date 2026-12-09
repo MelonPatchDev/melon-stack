@@ -8,6 +8,8 @@ export const DEFAULTS = {
   timeZone: 'UTC',
   signature: '[orchestrator]',
   checks: [],
+  // recordExcerpt: post failing output on the PR with a FAIL record. Off: output can carry secrets.
+  check: { recordExcerpt: false },
   docsOnly: ['docs/**', '**/*.md'],
   tiers: {
     h: [],
