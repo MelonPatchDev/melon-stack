@@ -9,6 +9,7 @@
     "h": ["cli/lib/rules.mjs"],
     "hEdits": ["docs/config.md"],
     "m": [
+      "cli/commands/check.mjs",
       "cli/commands/gate.mjs",
       "cli/commands/merge.mjs",
       "cli/lib/**",
@@ -27,6 +28,10 @@
   "ci": {
     "requiredFor": [],
     "batchAfterSMerges": 1000
+  },
+  "audits": {
+    "sourceGlobs": ["cli/**/*.mjs"],
+    "ignoreGlobs": ["cli/test/**"]
   },
   "areas": ["cli", "skills", "agents", "templates", "docs", "process"]
 }
