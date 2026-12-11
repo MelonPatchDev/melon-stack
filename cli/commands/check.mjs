@@ -47,6 +47,20 @@ const alive = (pid) => {
 async function acquireLock(repo) {
   const path = lockPath();
   const mine = `${path}.${process.pid}`;
+  // Installed before the lock can appear: a signal that finds no handler takes the default
+  // action, which skips release and leaves the lock (and our temp file) behind.
+  const release = () => {
+    try {
+      unlinkSync(mine);
+    } catch {}
+    try {
+      if (JSON.parse(readFileSync(path, 'utf8')).pid === process.pid) unlinkSync(path);
+    } catch {}
+  };
+  process.on('exit', release);
+  // Signal handlers keep node alive past a running check; it then sees the signal and stops.
+  process.once('SIGINT', () => process.exit(130));
+  process.once('SIGTERM', () => process.exit(143));
   writeFileSync(mine, JSON.stringify({ pid: process.pid, repo, started: new Date().toISOString() }));
   let announced = false;
   try {
@@ -77,15 +91,6 @@ async function acquireLock(repo) {
   } finally {
     unlinkSync(mine);
   }
-  const release = () => {
-    try {
-      if (JSON.parse(readFileSync(path, 'utf8')).pid === process.pid) unlinkSync(path);
-    } catch {}
-  };
-  process.on('exit', release);
-  // Signal handlers keep node alive past a running check; it then sees the signal and stops.
-  process.once('SIGINT', () => process.exit(130));
-  process.once('SIGTERM', () => process.exit(143));
 }
 
 export function changedPaths(config) {

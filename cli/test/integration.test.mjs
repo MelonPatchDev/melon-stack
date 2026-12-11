@@ -936,13 +936,16 @@ test('check: the lock is released on failure and on interrupt; --no-lock skips i
   assert.equal(t.run('check').code, 1);
   assert.equal(existsSync(checkLock(t)), false, 'released on failure');
 
+  // The check marks that it started: by then the lock is held and the check is running, so the
+  // interrupt below lands mid-check, never in setup.
+  const started = join(dirname(t.work), 'started');
   withConfig(t, (cfg) => {
-    cfg.checks = [{ name: 'unit', run: 'sleep 20' }];
+    cfg.checks = [{ name: 'unit', run: `touch ${started}; sleep 20` }];
   });
   // Ctrl-C signals the whole process group, the check included.
   const p = spawn(process.execPath, [CLI, 'check'], { cwd: t.work, env: { ...process.env, TMPDIR: dirname(t.work) }, detached: true });
   const done = new Promise((res) => p.on('exit', res));
-  await waitFor(() => existsSync(checkLock(t)));
+  await waitFor(() => existsSync(started));
   const at = Date.now();
   process.kill(-p.pid, 'SIGINT');
   await done;
@@ -954,6 +957,22 @@ test('check: the lock is released on failure and on interrupt; --no-lock skips i
     cfg.checks = [{ name: 'unit', run: 'echo ok' }];
   });
   assert.equal(t.run('check', '--no-lock').code, 0);
+});
+
+test('check: an interrupt while waiting for the lock leaves the holder\'s lock and no temp file', async () => {
+  const { spawn } = await import('node:child_process');
+  const t = setup();
+  const held = JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: '2026-01-01T00:00:00.000Z' });
+  writeFileSync(checkLock(t), held);
+  const p = spawn(process.execPath, [CLI, 'check'], { cwd: t.work, env: { ...process.env, TMPDIR: dirname(t.work) } });
+  let out = '';
+  p.stdout.on('data', (d) => (out += d));
+  const done = new Promise((res) => p.on('exit', (code, signal) => res({ code, signal })));
+  await waitFor(() => out.includes('waiting for melon check in /elsewhere'));
+  p.kill('SIGINT');
+  assert.deepEqual(await done, { code: 130, signal: null }, 'exited through the handler');
+  assert.equal(readFileSync(checkLock(t), 'utf8'), held, "the holder's lock is untouched");
+  assert.equal(existsSync(`${checkLock(t)}.${p.pid}`), false, 'no temp file left');
 });
 
 test('check: the record carries the 1-minute load average, and gate still reads it', () => {
