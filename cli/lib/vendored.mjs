@@ -1,7 +1,13 @@
 // Vendored CLI copies (melon init) in a PR: files that still match the copy's manifest were
 // reviewed upstream, so gate and focus leave their lines out of churn.
-import { MANIFEST_FILE } from '../commands/init.mjs';
 import { tryRun } from './sh.mjs';
+
+/**
+ * The manifest beside VERSION in a vendored copy: { version, files: { <path in the copy>: <git
+ * blob id> } }. melon gate finds a copy by this file and doesn't count churn in files whose blob
+ * at the PR head is the one listed. A copy without it (older than this) counts in full.
+ */
+export const MANIFEST_FILE = 'melon-manifest.json';
 
 /**
  * The vendored copies the PR touches, found by their manifest at `head` (a commit in `cwd`), and

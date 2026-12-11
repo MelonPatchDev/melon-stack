@@ -8,7 +8,7 @@ description: Whole-repo audit on a budget - a script flags suspect files, one mo
 **A script picks the files, and you judge only those.** A whole-repo read is the expensive way to audit; don't do it.
 
 1. **Pick 1–2 audits, plus a `spot-check`.** Take the ones that ran longest ago (the last orchestrator hand-off on the direction record says which), or the ones the owner named. Before a deploy, always include `privacy`.
-2. **Flag.** Run `melon audit <name>`. It prints the flagged files and lines, plus the question the model pass must answer. Scripts aim to catch everything, so expect false positives. (`spot-check` has no script; see the table.)
+2. **Flag.** Run `melon audit <name>`. It prints the flagged files and lines, plus the question the model pass must answer. Scripts aim to catch everything, so expect false positives. If it says nothing was scanned (exit 1), the repo's `audits` config matches no file: that's a config fix, not a clean audit. (`spot-check` has no script; see the table.)
 3. **Judge each flag.** Read only the flagged lines plus enough context to answer the question. Use an Explore subagent if a flag needs a cross-repo answer. Each flag ends as one of:
    - **finding:** a real problem, with evidence (`file:line` and a one-line why) and the smallest fix;
    - **noise:** why it's fine, in ≤1 line. If the same noise recurs, tune the scanner (a melon-stack issue).

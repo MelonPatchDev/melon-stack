@@ -936,13 +936,19 @@ test('check: the lock is released on failure and on interrupt; --no-lock skips i
   assert.equal(t.run('check').code, 1);
   assert.equal(existsSync(checkLock(t)), false, 'released on failure');
 
+  // The check is one process (exec) that marks it started, then waits. Once the mark exists the
+  // lock is held and the process the interrupt must stop is running, so the signal can't land in
+  // setup. A shell that ran `touch` first could take the signal between commands, carry on (a
+  // child exited normally) and start the wait after it.
+  const started = join(dirname(t.work), 'started');
+  const waiter = `require('fs').writeFileSync(process.argv[1], ''); setTimeout(() => {}, 20000)`;
   withConfig(t, (cfg) => {
-    cfg.checks = [{ name: 'unit', run: 'sleep 20' }];
+    cfg.checks = [{ name: 'unit', run: `exec "${process.execPath}" -e "${waiter}" "${started}"` }];
   });
   // Ctrl-C signals the whole process group, the check included.
   const p = spawn(process.execPath, [CLI, 'check'], { cwd: t.work, env: { ...process.env, TMPDIR: dirname(t.work) }, detached: true });
   const done = new Promise((res) => p.on('exit', res));
-  await waitFor(() => existsSync(checkLock(t)));
+  await waitFor(() => existsSync(started));
   const at = Date.now();
   process.kill(-p.pid, 'SIGINT');
   await done;
@@ -954,6 +960,22 @@ test('check: the lock is released on failure and on interrupt; --no-lock skips i
     cfg.checks = [{ name: 'unit', run: 'echo ok' }];
   });
   assert.equal(t.run('check', '--no-lock').code, 0);
+});
+
+test('check: an interrupt while waiting for the lock leaves the holder\'s lock and no temp file', async () => {
+  const { spawn } = await import('node:child_process');
+  const t = setup();
+  const held = JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: '2026-01-01T00:00:00.000Z' });
+  writeFileSync(checkLock(t), held);
+  const p = spawn(process.execPath, [CLI, 'check'], { cwd: t.work, env: { ...process.env, TMPDIR: dirname(t.work) } });
+  let out = '';
+  p.stdout.on('data', (d) => (out += d));
+  const done = new Promise((res) => p.on('exit', (code, signal) => res({ code, signal })));
+  await waitFor(() => out.includes('waiting for melon check in /elsewhere'));
+  p.kill('SIGINT');
+  assert.deepEqual(await done, { code: 130, signal: null }, 'exited through the handler');
+  assert.equal(readFileSync(checkLock(t), 'utf8'), held, "the holder's lock is untouched");
+  assert.equal(existsSync(`${checkLock(t)}.${p.pid}`), false, 'no temp file left');
 });
 
 test('check: the record carries the 1-minute load average, and gate still reads it', () => {
@@ -1317,4 +1339,45 @@ test('focus: when the PR head cannot be fetched it still lists every file, count
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.out, /Vendored copy/);
   assert.match(r.out, /- vendor\/melon\/commands\/gate\.mjs \(\d+ lines; systemic path\)/);
+});
+
+// setup()'s repo tracks src/a.js and no .ts/.tsx/.css, so the default audits.sourceGlobs match nothing.
+const auditWith = (audits) => {
+  const t = setup();
+  if (audits) withConfig(t, (cfg) => (cfg.audits = audits));
+  return t;
+};
+
+test('audit: globs that match no tracked file are named, with a non-zero exit, not a clean audit', () => {
+  const t = auditWith();
+  const r = t.run('audit', 'state-machines');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^Audit state-machines: nothing scanned: no tracked file matches \*\*\/src\/\*\*\/\*\.\{ts,tsx\}\. Not a clean audit/m);
+  assert.doesNotMatch(r.out, /flag\(s\) over/);
+
+  // A token file added after the scan doesn't make it one.
+  withConfig(t, (cfg) => (cfg.audits = { tokenFiles: ['src/a.js'] }));
+  const s = t.run('audit', 'style-drift');
+  assert.equal(s.code, 1, s.out);
+  assert.match(s.out, /nothing scanned: no tracked file matches \*\*\/src\/\*\*\/\*\.\{ts,tsx\}, \*\*\/\*\.css\./);
+});
+
+test('audit: matches that ignoreGlobs drops all count as nothing scanned, naming both lists', () => {
+  const t = auditWith({ sourceGlobs: ['src/**/*.js'], ignoreGlobs: ['src/**'] });
+  const r = t.run('audit', 'privacy');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /nothing scanned: the 1 tracked file\(s\) matching src\/\*\*\/\*\.js are all in audits\.ignoreGlobs \(src\/\*\*\)\./);
+  assert.doesNotMatch(r.out, /flag\(s\) over/);
+  // docs-drift names its own globs, not sourceGlobs.
+  const d = t.run('audit', 'docs-drift');
+  assert.equal(d.code, 1, d.out);
+  assert.match(d.out, /matching \*\*\/\*\.\{ts,tsx,js,mjs,md\} are all in audits\.ignoreGlobs/);
+});
+
+test('audit: a scan that reads files reports its count and exits 0', () => {
+  const t = auditWith({ sourceGlobs: ['src/**/*.js'], ignoreGlobs: [] });
+  const r = t.run('audit', 'state-machines');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^Audit state-machines: 0 flag\(s\) over 1 file\(s\)\.$/m);
+  assert.doesNotMatch(r.out, /nothing scanned/);
 });

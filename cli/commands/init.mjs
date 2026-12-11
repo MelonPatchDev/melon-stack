@@ -5,6 +5,7 @@ import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, statSync
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_FILE } from '../lib/config.mjs';
+import { MANIFEST_FILE } from '../lib/vendored.mjs';
 
 export const help = `melon init [<repo-dir>] [--to <path>]
   Copies the CLI into <repo-dir>/tools/melon (or --to), without its tests, with a manifest of each
@@ -29,13 +30,6 @@ const usesPrettier = (repo) => {
   const p = JSON.parse(readFileSync(pkg, 'utf8'));
   return Boolean(p.prettier || p.devDependencies?.prettier || p.dependencies?.prettier);
 };
-
-/**
- * The manifest beside VERSION in a vendored copy: { version, files: { <path in the copy>: <git
- * blob id> } }. melon gate finds a copy by this file and doesn't count churn in files whose blob
- * at the PR head is the one listed. A copy without it (older than this) counts in full.
- */
-export const MANIFEST_FILE = 'melon-manifest.json';
 
 /** Git's blob id for `bytes` (SHA-1 object format): what `git ls-tree` shows once committed. */
 export const blobId = (bytes) => createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
