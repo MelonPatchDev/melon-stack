@@ -936,11 +936,14 @@ test('check: the lock is released on failure and on interrupt; --no-lock skips i
   assert.equal(t.run('check').code, 1);
   assert.equal(existsSync(checkLock(t)), false, 'released on failure');
 
-  // The check marks that it started: by then the lock is held and the check is running, so the
-  // interrupt below lands mid-check, never in setup.
+  // The check is one process (exec) that marks it started, then waits. Once the mark exists the
+  // lock is held and the process the interrupt must stop is running, so the signal can't land in
+  // setup. A shell that ran `touch` first could take the signal between commands, carry on (a
+  // child exited normally) and start the wait after it.
   const started = join(dirname(t.work), 'started');
+  const waiter = `require('fs').writeFileSync(process.argv[1], ''); setTimeout(() => {}, 20000)`;
   withConfig(t, (cfg) => {
-    cfg.checks = [{ name: 'unit', run: `touch ${started}; sleep 20` }];
+    cfg.checks = [{ name: 'unit', run: `exec "${process.execPath}" -e "${waiter}" "${started}"` }];
   });
   // Ctrl-C signals the whole process group, the check included.
   const p = spawn(process.execPath, [CLI, 'check'], { cwd: t.work, env: { ...process.env, TMPDIR: dirname(t.work) }, detached: true });
