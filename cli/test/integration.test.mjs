@@ -1340,3 +1340,44 @@ test('focus: when the PR head cannot be fetched it still lists every file, count
   assert.doesNotMatch(r.out, /Vendored copy/);
   assert.match(r.out, /- vendor\/melon\/commands\/gate\.mjs \(\d+ lines; systemic path\)/);
 });
+
+// setup()'s repo tracks src/a.js and no .ts/.tsx/.css, so the default audits.sourceGlobs match nothing.
+const auditWith = (audits) => {
+  const t = setup();
+  if (audits) withConfig(t, (cfg) => (cfg.audits = audits));
+  return t;
+};
+
+test('audit: globs that match no tracked file are named, with a non-zero exit, not a clean audit', () => {
+  const t = auditWith();
+  const r = t.run('audit', 'state-machines');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^Audit state-machines: nothing scanned: no tracked file matches \*\*\/src\/\*\*\/\*\.\{ts,tsx\}\. Not a clean audit/m);
+  assert.doesNotMatch(r.out, /flag\(s\) over/);
+
+  // A token file added after the scan doesn't make it one.
+  withConfig(t, (cfg) => (cfg.audits = { tokenFiles: ['src/a.js'] }));
+  const s = t.run('audit', 'style-drift');
+  assert.equal(s.code, 1, s.out);
+  assert.match(s.out, /nothing scanned: no tracked file matches \*\*\/src\/\*\*\/\*\.\{ts,tsx\}, \*\*\/\*\.css\./);
+});
+
+test('audit: matches that ignoreGlobs drops all count as nothing scanned, naming both lists', () => {
+  const t = auditWith({ sourceGlobs: ['src/**/*.js'], ignoreGlobs: ['src/**'] });
+  const r = t.run('audit', 'privacy');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /nothing scanned: the 1 tracked file\(s\) matching src\/\*\*\/\*\.js are all in audits\.ignoreGlobs \(src\/\*\*\)\./);
+  assert.doesNotMatch(r.out, /flag\(s\) over/);
+  // docs-drift names its own globs, not sourceGlobs.
+  const d = t.run('audit', 'docs-drift');
+  assert.equal(d.code, 1, d.out);
+  assert.match(d.out, /matching \*\*\/\*\.\{ts,tsx,js,mjs,md\} are all in audits\.ignoreGlobs/);
+});
+
+test('audit: a scan that reads files reports its count and exits 0', () => {
+  const t = auditWith({ sourceGlobs: ['src/**/*.js'], ignoreGlobs: [] });
+  const r = t.run('audit', 'state-machines');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^Audit state-machines: 0 flag\(s\) over 1 file\(s\)\.$/m);
+  assert.doesNotMatch(r.out, /nothing scanned/);
+});
