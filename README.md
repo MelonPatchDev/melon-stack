@@ -122,6 +122,7 @@ Companions we recommend but don't bundle: Anthropic's [`frontend-design`](https:
 | `melon ledger <pr>` · `--since <date>` | what the PR really cost, by role, from the session transcripts, counting a session only for its calls on the PR's branch · over a period, work vs. overhead (design and the orchestrator's own sessions, split), per merged PR |
 | `melon context <issue>` | how full the latest agent on the issue is right now; exit 1 over the limit, so a builder hands back at that milestone |
 | `melon escapes [--since <date>] [--settle <days>] [--cost]` | per tier, how many settled merged PRs later needed a fix (`Caused by: #<pr>`), with median cost beside it |
+| `melon launch <issue> --role builder\|reviewer [--check]` | the setup block for one agent (branch, base sha, scratch, agent name and type, owned paths, what's in flight); exit 1 with the fix when the tier label is below the Owned paths' floor or a needed hotspot is held, `UNCHECKED` when a read fails; `--check` is silent on pass |
 | `melon status` | the live board: in flight, ready (dependencies closed) in the direction record's order, ready work not placed yet, what each item unlocks, hotspots |
 | `melon decision add --for <#n> --text "…"` | adds an open decision to the log with the next free `D<n>`; safe with several writers |
 | `melon direction place <#n> --why "…" [--after <#m>]` | puts a work item in the direction record's order; safe with several writers |

@@ -1381,3 +1381,244 @@ test('audit: a scan that reads files reports its count and exits 0', () => {
   assert.match(r.out, /^Audit state-machines: 0 flag\(s\) over 1 file\(s\)\.$/m);
   assert.doesNotMatch(r.out, /nothing scanned/);
 });
+
+// #69: melon launch. Issue 60 is the one launched; PR 7 modifies src/a.js, the `core-api` hotspot.
+function launchSetup(owned = '`src/b.js`, `lib/**`', { labels = ['tier:m', 'status:ready'], hotspotsLine = 'none' } = {}) {
+  const t = setup();
+  const cfgPath = join(t.work, 'melon.config.json');
+  const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
+  cfg.hotspots = [
+    { name: 'core-api', paths: ['src/a.js'] },
+    { name: 'docs-index', paths: ['docs/x.md'] },
+  ];
+  writeFileSync(cfgPath, JSON.stringify(cfg)); // not committed: launch reads the working copy
+  t.setState((s) => {
+    const body = `## Brief\n**Goal:** g\n${owned === null ? '' : `**Owned paths:** ${owned}\n`}**Hotspots it may touch:** ${hotspotsLine}\n`;
+    s.issues[60] = { number: 60, title: 'Add the export button: CSV only', body, labels, state: 'OPEN', comments: [], updatedAt: new Date().toISOString() };
+  });
+  return t;
+}
+const ghWrites = (t) => t.calls().filter((c) => !/^(issue view|issue list|pr list|api --paginate --slurp repos\/\{owner\}\/\{repo\}\/pulls\/\d+\/files)\b/.test(c));
+
+test('launch: a builder block with branch, base, scratch, tier, playbooks, agent, owned paths and in flight', () => {
+  const t = launchSetup();
+  t.setState((s) => {
+    s.issues[61] = { number: 61, title: 'Issue 61', body: '**Owned paths:** `docs/**`', labels: ['tier:s', 'status:building'], state: 'OPEN', comments: [], updatedAt: '' };
+  });
+  // main moves on origin after the clone: the block shows the fetched sha, not the local one.
+  const other = join(dirname(t.work), 'other');
+  execFileSync('git', ['clone', '-q', join(dirname(t.work), 'origin.git'), other]);
+  const og = (...a) => execFileSync('git', a, { cwd: other, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@e' } }).trim();
+  writeFileSync(join(other, 'new.txt'), 'n\n');
+  og('add', '.');
+  og('commit', '-qm', 'new on main');
+  og('push', '-q', 'origin', 'HEAD:main');
+  const newMain = og('rev-parse', 'HEAD');
+  assert.notEqual(t.g('rev-parse', 'origin/main'), newMain);
+
+  // --check never fetches.
+  let r = t.run('launch', '60', '--role', 'builder', '--check');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.out, '', 'silent on pass');
+  assert.notEqual(t.g('rev-parse', 'origin/main'), newMain, '--check did not fetch');
+
+  const branches = t.g('branch', '--list');
+  const worktrees = t.g('worktree', 'list');
+  r = t.run('launch', '60', '--role', 'builder');
+  assert.equal(r.code, 0, r.out);
+  const root = realpathSync(t.work);
+  assert.match(r.out, /^Launch builder #60 \(tier:m\)$/m);
+  assert.match(r.out, /^Agent: description "builder #60", subagent_type "melon-stack:melon-builder"$/m);
+  assert.match(r.out, /^Build #60 \(tier:m\): Add the export button: CSV only\. Follow melon-mode → build \+ <task playbook: feature \| bug-fix/m);
+  assert.ok(r.out.includes(`- Worktree: ${join(root, '.melon', 'worktrees', '60-add-the-export')}, on branch \`60-add-the-export\` from origin/main @ ${newMain}. Work only there.`), r.out);
+  assert.ok(r.out.includes(`Create it: git worktree add -b 60-add-the-export ${join(root, '.melon', 'worktrees', '60-add-the-export')} ${newMain}`), r.out);
+  assert.ok(r.out.includes(`- Scratch: ${join(root, '.melon', 'scratch', '60-builder')}`), r.out);
+  assert.match(r.out, /^- Ports and database: <fill in, or "none">$/m);
+  assert.match(r.out, /^- Owned paths: `src\/b\.js`, `lib\/\*\*`$/m);
+  // In flight: every other open PR with its holds (parked #10 left out) and the building issue.
+  assert.match(r.out, /^ {2}- PR #7 PR 7 → #107: holds core-api$/m);
+  assert.match(r.out, /^ {2}- PR #8 PR 8 → #108: holds no hotspot$/m);
+  assert.match(r.out, /^ {2}- PR #9 PR 9 → #109: holds no hotspot$/m);
+  assert.match(r.out, /^ {2}- #61 Issue 61 \(status:building, no PR yet\): owned paths `docs\/\*\*`$/m);
+  assert.doesNotMatch(r.out, /PR #10|#60 Add/);
+  assert.match(r.out, /^- Decided since the issue was written: <fill in, or "nothing">$/m);
+  assert.match(r.out, /\n\nBefore launch: gh issue edit 60 --add-label status:building --remove-label status:ready\n?$/);
+  // Read-only: no gh writes, no new branch or worktree.
+  assert.deepEqual(ghWrites(t), []);
+  assert.equal(t.g('branch', '--list'), branches);
+  assert.equal(t.g('worktree', 'list'), worktrees);
+
+  // Already building: no label line. A PR's owned paths come from the issue it closes.
+  t.setState((s) => {
+    s.issues[60].labels = ['tier:m', 'status:building'];
+    s.issues[107].body = '**Owned paths:** `src/a.js`';
+  });
+  r = t.run('launch', '60', '--role', 'builder');
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /Before launch/);
+  assert.match(r.out, /^ {2}- PR #7 .*: holds core-api; owned paths `src\/a\.js`$/m);
+});
+
+test('launch: a failed fetch shows the last fetched sha, marked; the launch still goes ahead', () => {
+  const t = launchSetup();
+  const local = t.g('rev-parse', 'origin/main');
+  t.g('remote', 'set-url', 'origin', join(dirname(t.work), 'gone.git'));
+  const r = t.run('launch', '60', '--role', 'builder');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, new RegExp(`from origin/main @ ${local} \\(as of last fetch; fetch failed: [^)\\n]+\\)\\. Work only there\\.`));
+  assert.ok(r.out.includes(`Create it: git worktree add -b 60-add-the-export ${join(realpathSync(t.work), '.melon', 'worktrees', '60-add-the-export')} ${local}\n`), r.out);
+});
+
+test('launch: a tier label below the Owned paths floor refuses with the relabel command', () => {
+  const cases = [
+    ['`src/b.js`', 'tier:s', /^#60: label says s, paths say m \(src\/b\.js\)\. Raise the label: gh issue edit 60 --remove-label tier:s --add-label tier:m$/m],
+    ['`core/x.js`', 'tier:m', /^#60: label says m, paths say h \(core\/x\.js\)\. Raise the label: gh issue edit 60 --remove-label tier:m --add-label tier:h$/m],
+    ['`src/**`', 'tier:s', /^#60: label says s, paths say m \(src\/\*\* overlaps src\/b\.js\)\. Raise the label: gh issue edit 60 --remove-label tier:s --add-label tier:m$/m],
+  ];
+  for (const [owned, tier, want] of cases) {
+    const t = launchSetup(owned, { labels: [tier, 'status:building'] });
+    t.setState((s) => (s.prs[7].state = 'CLOSED')); // `src/**` would also need core-api
+    for (const extra of [[], ['--check']]) {
+      const r = t.run('launch', '60', '--role', 'builder', ...extra);
+      assert.equal(r.code, 1, `${owned} ${extra}: ${r.out}`);
+      assert.match(r.out, want);
+      assert.doesNotMatch(r.out, /Launch builder/);
+    }
+  }
+  // At the floor: passes.
+  const t = launchSetup('`src/**`', { labels: ['tier:m'] });
+  t.setState((s) => (s.prs[7].state = 'CLOSED'));
+  assert.equal(t.run('launch', '60', '--role', 'builder', '--check').code, 0);
+});
+
+test('launch: a hotspot held by another open PR refuses; parked, closing-this-issue and add-only PRs do not hold', () => {
+  const want = /^#7 holds core-api: merge #7 first, or take the path out of #60's Owned paths \(and Hotspots line\)\.$/m;
+  // Needed through Owned paths, and through the Hotspots line alone.
+  for (const [owned, line] of [['`src/a.js`', 'none'], ['`lib/**`', '`core-api`'], ['lib/x.js, src/a.js', 'None.']]) {
+    const t = launchSetup(owned, { hotspotsLine: line });
+    let r = t.run('launch', '60', '--role', 'builder');
+    assert.equal(r.code, 1, `${owned} / ${line}: ${r.out}`);
+    assert.match(r.out, want);
+    r = t.run('launch', '60', '--role', 'builder', '--check');
+    assert.equal(r.code, 1);
+    assert.match(r.out, want, '--check prints the same refusal');
+  }
+  for (const [why, edit] of [
+    ['parked', (s) => s.prs[7].labels.push('parked')],
+    ['closes this issue', (s) => (s.prs[7].body = 'Closes #60\n')],
+    ['adds the file only', (s) => (s.files[7][0].status = 'added')],
+  ]) {
+    const t = launchSetup('`src/a.js`');
+    t.setState(edit);
+    const r = t.run('launch', '60', '--role', 'builder', '--check');
+    assert.equal(r.code, 0, `${why}: ${r.out}`);
+    assert.equal(r.out, '');
+  }
+});
+
+test('launch: a status:building issue with no PR claims the hotspots its Owned paths overlap; the launched issue never claims against itself', () => {
+  const t = launchSetup('`src/a.js`', { labels: ['tier:m', 'status:building'] });
+  t.setState((s) => {
+    s.prs[7].state = 'CLOSED';
+    s.issues[61] = { number: 61, title: 'Issue 61', body: '**Owned paths:** `src/**`', labels: ['tier:s', 'status:building'], state: 'OPEN', comments: [], updatedAt: '' };
+  });
+  let r = t.run('launch', '60', '--role', 'builder');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^#61 \(status:building, no PR yet\) claims core-api: let #61 merge first, or take the path out of #60's Owned paths \(and Hotspots line\)\.$/m);
+  // Once #61 has a PR, the PR's files decide instead (it modifies nothing under core-api).
+  t.setState((s) => (s.prs[8].body = 'Closes #61\n'));
+  r = t.run('launch', '60', '--role', 'builder', '--check');
+  assert.equal(r.code, 0, r.out);
+});
+
+test('launch: a failing gh call is UNCHECKED and exits 1, with or without --check', () => {
+  for (const [failOn, want] of [
+    ['issue view', /^UNCHECKED issue: gh issue view 60 .*failed: error connecting to api\.github\.com \(fake: issue view\)\. Not a pass: re-run when it works\.$/m],
+    ['pr list', /^UNCHECKED hotspots: gh pr list .*failed: error connecting to api\.github\.com \(fake: pr list\)\. Not a pass: re-run when it works\.$/m],
+    ['api', /^UNCHECKED hotspots \(PR #7\): gh api .*failed: error connecting to api\.github\.com \(fake: api\)\. Not a pass: re-run when it works\.$/m],
+  ]) {
+    const t = launchSetup('`src/a.js`');
+    t.setState((s) => (s.failOn = [failOn]));
+    for (const extra of [[], ['--check']]) {
+      const r = t.run('launch', '60', '--role', 'builder', ...extra);
+      assert.equal(r.code, 1, `${failOn} ${extra}: ${r.out}`);
+      assert.match(r.out, want);
+      assert.doesNotMatch(r.out, /second line|Launch builder/);
+    }
+  }
+});
+
+test('launch: no Owned paths, no or two tier labels, a closed issue or an unknown hotspot name refuse with the fix', () => {
+  const run = (t) => t.run('launch', '60', '--role', 'builder');
+  let t = launchSetup(null);
+  let r = run(t);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^#60's brief has no \*\*Owned paths:\*\* line, so the tier floor can't be checked: add one to the issue body \(gh issue edit 60 --body-file <file>\)\.$/m);
+
+  t = launchSetup(undefined, { labels: ['status:ready'] });
+  r = run(t);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^#60 has no tier label: gh issue edit 60 --add-label tier:<s\|m\|h>$/m);
+
+  t = launchSetup(undefined, { labels: ['tier:s', 'tier:m'] });
+  r = run(t);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^#60 has 2 tier labels \(tier:s, tier:m\): keep one, e.g\. gh issue edit 60 --remove-label tier:s$/m);
+
+  t = launchSetup();
+  t.setState((s) => (s.issues[60].state = 'CLOSED'));
+  r = run(t);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^#60 is closed: launch only open work\.$/m);
+
+  t = launchSetup(undefined, { hotspotsLine: '`core-api`, `billing`' });
+  t.setState((s) => (s.prs[7].state = 'CLOSED'));
+  r = run(t);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^#60's "Hotspots it may touch" names billing, which the config doesn't have \(configured: core-api, docs-index\)\. Fix the line, or write "none"\.$/m);
+
+  // Blank, "none" in any case, or only a placeholder comment name nothing.
+  for (const line of ['', 'NONE', '<!-- from melon status; "none" if none -->']) {
+    t = launchSetup(undefined, { hotspotsLine: line });
+    r = t.run('launch', '60', '--role', 'builder', '--check');
+    assert.equal(r.code, 0, `${JSON.stringify(line)}: ${r.out}`);
+  }
+});
+
+test('launch: a reviewer on tier:s refuses; on M it gets a read-only block with no worktree', () => {
+  let t = launchSetup('`docs/**`', { labels: ['tier:s', 'status:ready'] });
+  let r = t.run('launch', '60', '--role', 'reviewer');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^#60 is tier:s, and S has no reviewer: launch only the builder\.$/m);
+
+  t = launchSetup('`src/b.js`', { labels: ['tier:m', 'status:building'] });
+  r = t.run('launch', '60', '--role', 'reviewer');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^Agent: description "reviewer #60", subagent_type "melon-stack:melon-reviewer"$/m);
+  assert.match(r.out, /^Review #60 \(tier:m\): .*Phase 1: post the TEST PLAN on the issue now\. Phase 2 starts when I send the PR number\.$/m);
+  assert.match(r.out, /^- Read-only: no worktree; read through `gh` and `git`\.$/m);
+  assert.ok(r.out.includes(`- Scratch: ${join(realpathSync(t.work), '.melon', 'scratch', '60-reviewer')}`), r.out);
+  assert.doesNotMatch(r.out, /Worktree:|branch|In flight|Before launch/);
+  assert.equal(t.run('launch', '60', '--role', 'reviewer', '--check').out, '');
+
+  // The reviewer gets the same floor and hotspot checks as the builder.
+  t = launchSetup('`src/a.js`', { labels: ['tier:m'] });
+  r = t.run('launch', '60', '--role', 'reviewer');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^#7 holds core-api/m);
+  assert.deepEqual(ghWrites(t), []);
+});
+
+test('launch: usage errors exit 2', () => {
+  const t = launchSetup();
+  for (const args of [[], ['--role', 'builder'], ['abc', '--role', 'builder'], ['60'], ['60', '--role', 'owner'], ['60', '--role'], ['0', '--role', 'builder']]) {
+    const r = t.run('launch', ...args);
+    assert.equal(r.code, 2, `${args}: ${r.out}`);
+    assert.match(r.out, /^melon launch <issue> --role builder\|reviewer \[--check\]/);
+  }
+  const h = t.run('launch', '--help');
+  assert.equal(h.code, 0);
+  assert.match(h.out, /Exit 0: launch\. 1: refused or unchecked \(the message holds the fix\)\. 2: usage\./);
+  assert.match(t.run('help').out, /\blaunch\b/);
+  assert.deepEqual(t.calls(), [], 'usage makes no gh call');
+});
