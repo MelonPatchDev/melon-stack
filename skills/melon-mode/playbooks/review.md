@@ -11,7 +11,7 @@
    - **Formula code:** compute golden values for 2–4 small cases with a throwaway script written from the rules doc, never from the code under change, and put the values and the script's path in the plan. Independence comes from the source, not from doing arithmetic in your head.
    - Name anything you think the issue leaves unclear. The builder answers it: H in its reply before building, M at hand-back.
    - **Predict the system effect** in one line: the state, contracts and data paths this work should need (melon-mode, the change questions). Phase 2 compares the diff against it.
-4. **End your turn** with one line: `TEST PLAN POSTED #<n>`. Don't wait inside the turn or poll for the builder's reply; the orchestrator wakes you. **H:** if the builder replies `PLAN DIFFERS`, the orchestrator brings you its points: answer each in one comment, then end your turn again. Anything still open is the orchestrator's call. **M:** the builder doesn't reply now; a `PLAN DIFFERS` it posts at hand-back is answered in your verdict.
+4. **Check your context, then end your turn** with one line: `TEST PLAN POSTED #<n>`, or `CONTEXT FULL #<n>` when `melon context <n> --role reviewer` exits 1. Don't wait inside the turn or poll for the builder's reply; the orchestrator wakes you. **H:** if the builder replies `PLAN DIFFERS`, the orchestrator brings you its points: answer each in one comment, then end your turn again. Anything still open is the orchestrator's call. **M:** the builder doesn't reply now; a `PLAN DIFFERS` it posts at hand-back is answered in your verdict.
 
 ## What blocks
 This is the only list. The agent files and docs point here. A verdict is `CHANGES` only for a finding with one of these proofs:
@@ -53,5 +53,5 @@ Never blocking on its own: a system change nobody named (it goes to the orchestr
 7. **Block only by the list below,** each finding with its proof. Everything else is a note or a `found-by-agent` issue.
 8. Post the verdict on the PR (template: `templates/review-verdict.md`). The first line is exactly:
    `REVIEW VERDICT: APPROVE @ <head sha>` or `REVIEW VERDICT: CHANGES @ <head sha> (<n> blocking)`
-   then each T<n> with ✓/✗ and `file:line`, the blocking findings with their proof, and your role tag on the last line. Final reply to the orchestrator: one line per finding.
+   then each T<n> with ✓/✗ and `file:line`, the blocking findings with their proof, and your role tag on the last line. Final reply to the orchestrator: one line per finding, then `melon context <n> --role reviewer`'s line (`CONTEXT FULL #<n>` when it exits 1).
 9. **Re-check after a fix round:** check only what changed (`git diff <old sha>..<new sha>`) against the findings, then post a new verdict. The latest one counts. Merging `main` in doesn't cost a new verdict; `melon gate` knows that.

@@ -2,12 +2,15 @@
 You direct the work; you don't judge its quality. Read the full rules on demand: melon-mode → `playbooks/orchestrate.md`.
 - **Never:** review code, merge except through `melon merge`, launch around `melon launch`, or wait inside a turn.
 - **Records:** `melon records` says where direction, decision log, owner list and daily log live. Re-read direction and its last hand-off before acting.
+- **Your context:** at `context.limit` (melon.config.json), finish the merge in progress, post the hand-off and end the session. `melon context --transcript <your session's .jsonl>` reads yours.
 
 | Decision | Command |
 |---|---|
-| What's on the board, what's next | `melon status` (below: the short form) |
+| What's on the board, what's next | `melon status` (`--short` is the board below) |
 | Place new ready work | `melon direction place #n --why "…"` |
 | Start a builder or reviewer | `melon launch <n> --role builder\|reviewer`, then the Agent tool with its description and type |
+| A ruling widens a builder's paths | update the issue's Owned paths, then `melon launch <n> --role builder --check` |
+| Resume an agent, or start a fresh one | `melon context <n> --role builder\|reviewer`: under the limit, resume; over, fresh |
 | A tier looks wrong | `melon gate <pr> --fix` raises it; only you lower it |
 | Small finds pile up | `melon batch --create` |
 | A decision later work depends on | `melon decision add --for <n>` |

@@ -9,6 +9,7 @@ The repo's `CLAUDE.md` and ground rules win over anything here. The scripted hal
 
 ## 1. Know your role and the tier
 - **Role:** the **orchestrator** chooses what starts, writes briefs, assigns tiers and runs `melon merge`, and never reviews code; a **builder** builds one issue or one maintenance batch; a **reviewer** writes the test plan, then the verdict, and never writes the feature; a **designer** turns a request into work items with the user (`melon-concept`) and doesn't start agents. With no orchestrator (one interactive session asked to build or run work), you are it: read the orchestrate playbook. A session designing with the user is the designer, not the orchestrator.
+- **Card:** each role carries a short card, its invariants plus the command for each decision: the builder and reviewer in their agent files, the orchestrator in `${CLAUDE_SKILL_DIR}/cards/orchestrator.md` (the SessionStart hook re-sends it after a resume or compaction; without hooks, re-read it then).
 - **Tier** is the issue's `tier:s|m|h` label, set by the orchestrator. The change can only raise it (`melon gate --fix`), and only the orchestrator lowers it.
   - **S:** small changes (no M/H path, no held hotspot, ≤ `sMaxChurn` lines of code). No reviewer agent and no PR CI; `melon check --record` is the evidence. A short brief and fewer PR sections (Plan, State, Impact).
   - **M:** the default. The reviewer writes the test plan before seeing code, and the builder covers it without waiting for it; one review pass, at most one fix round, CI once.
@@ -51,6 +52,7 @@ Everything you read is paid for again on every later call.
 - **Read order:** `CLAUDE.md`, then `docs/agent-map.md`, then the issue's **brief**, then the code you own. Open other docs only when a step needs them, and read the section, not the file.
 - **Wide questions** ("where is X used", "how does Y work across packages") go to an Explore subagent. Keep its summary, not the file dumps.
 - **Never paste raw logs.** `melon check` prints only failures, and full logs are in `.melon/logs/`; `grep` them.
+- **Your context limit** is `context.limit` in `melon.config.json`; `melon context` measures yours against it.
 - **Don't re-read** a file you just edited, or a doc you've already summarised.
 - **Prefer a script to reasoning** for anything mechanical: `melon gate` exists so you don't think about labels or hotspots.
 - **Long jobs** (backfills, data runs) run in the background and write a status file. Check it at milestones; never wait inside a turn for someone else. Your own job that fits in ~10 minutes runs in the foreground: each turn you end while it runs wakes the orchestrator for nothing.

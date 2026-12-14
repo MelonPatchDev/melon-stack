@@ -24,13 +24,13 @@
    - **Why that, and for which persona?**
    - **What result would change the plan?**
 3. If you can't answer from the artifacts, **fixing the direction record is your first task.** Orchestration must stay resumable by a stranger.
-4. After any context compaction, re-read the direction record, `melon status` and your last hand-off before acting.
+4. After a resume or compaction, the SessionStart hook re-sends your card (`cards/orchestrator.md`) and `melon status --short`; without hooks, read the card and run `melon status` yourself. Then re-read the direction record and your last hand-off before acting.
 
 ## 1. Choose the next work
 - **A tracker has one orchestrator at a time.** Multi-orchestrator claims aren't supported.
 - Take the order in the direction record. `melon status` lists what's **ready** (every `Depends on:` closed), in that order, and what each item unlocks. Fill up to **3 builders** on parallel work. It's a rolling priority order, not lockstep batches: whenever a builder frees up, start the highest-priority ready issue.
 - **Ready, not in direction yet** (a designer may file work while you run): before starting anything, place each item with `melon direction place #n --why "…" [--after #m]`, or say in the record why it waits. The brief's **Asked for** line carries the urgency the requester stated; it's input, not an order.
-- `melon status` shows the hotspots and migration each open PR holds. Don't start an issue that would modify a held hotspot, and allow **one migration in flight**.
+- **Hold rule:** don't start an issue that would modify a held hotspot, and allow **one migration in flight**. `melon launch` refuses the first; `melon status` shows the hotspots and migration each open PR holds.
 - `parked` PRs are invisible to scheduling. Leave them alone.
 - **Read the System lines** `melon status` prints for open PRs. Two PRs adding a place for the same state, or two contracts for the same thing, is a collision no hotspot check sees: sequence them, or settle which one wins, before either merges.
 - Small finds: run `melon batch`. An area marked ● is ready, and `--create` turns it into one maintenance issue for one builder session. A small bug that users are hitting now doesn't wait for its batch: start it alone as S.
@@ -65,7 +65,7 @@ A **reviewer (M/H)** is launched at the same time:
 1. **M:** launch both at once. The builder builds without waiting for the plan and covers it at hand-back; the reviewer posts `TEST PLAN` and ends its turn. Nothing to relay until hand-back (if the builder gets there first, it ends with `WAITING ON PLAN #<n>`; resume it once the plan is up). A `PLAN DIFFERS` it posts then goes to the reviewer with the PR, and the verdict answers it; anything still open is yours.
 2. **H:** launch both at once. The builder does only the no-code steps (understand, branch, draft PR, settle the design) and ends its turn with `READY FOR PLAN`. The reviewer posts `TEST PLAN` and ends its turn. When both are back, resume the builder (SendMessage): "TEST PLAN is on #<n>; reply PLAN AGREED or PLAN DIFFERS, then build if agreed."
 3. **H, PLAN DIFFERS:** resume the reviewer with the builder's points for its one answer. Then resume the builder with that answer. If they still disagree, decide from the brief and the spec yourself, and post a comment starting `PLAN AGREED (settled by orchestrator)` so the gate sees an agreed plan.
-4. **Verdict:** `melon gate <pr>` says how long ago the reviewer last posted, and which to do. Within about an hour, resume the same reviewer with the PR number: its phase-1 reading is still cached. After longer, the cache has expired and resuming pays to rewrite the reviewer's whole context into it, so launch a **fresh** reviewer with the TEST PLAN link and the PR number instead. A stale approval lists the paths changed since; the re-review covers those.
+4. **Verdict:** `melon gate <pr>` says how long ago the reviewer last posted, and which to do. Within about an hour, resume the same reviewer with the PR number: its phase-1 reading is still cached. After longer, the cache has expired and resuming pays to rewrite the reviewer's whole context into it, so launch a **fresh** reviewer with the TEST PLAN link and the PR number instead. A reviewer that ended with `CONTEXT FULL #<n>` (its `melon context <n> --role reviewer` was over the limit) also gets a fresh one for its next phase, with the TEST PLAN link. A stale approval lists the paths changed since; the re-review covers those.
 
 An agent that ends its turn waiting on something names exactly what it's waiting for in its last line, so you know whom to wake. `RUNNING <job> #n` is a builder waiting on its own long job: not a hand-back, nothing to do.
 
@@ -81,7 +81,7 @@ An agent that ends its turn waiting on something names exactly what it's waiting
 - **The owner list is yours alone:** edit it in place; there are no copies elsewhere. Consequential decisions go under **Review later**. Record each answer where it applies (the work item, the decision log) before moving it to Done.
 - **New decisions** that outlive the current conversation (a checkpoint ruling, a design call that later issues depend on) go in the **decision log** with `melon decision add --for <work item>`, with where each will graduate. `melon gate` holds any PR that closes that work item until it names where the decision now lives. **When an outside source blocks the work, ask on the first confirmed failure;** don't retry for days first.
 - **Blocked work:** when a builder reports it's blocked by an outside source or an unfinished dependency, label the issue `status:blocked` (replacing `status:building`) and name the blocker on the issue. Swap it back when the blocker clears. `melon status` shows the label.
-- **Milestone hand-backs:** builders hand back after each milestone on medium or large briefs, and at any milestone where `melon context <issue>` is over its limit. Run it yourself (or read the token count the agent reports): under ~320k, resume the same agent with "go"; over, start a fresh one of the same role with the pickup playbook.
+- **Milestone hand-backs:** builders hand back after each milestone on medium or large briefs, and at any milestone where `melon context <issue>` is over `context.limit` (the commit hook runs it for them). Run `melon context <issue> --role builder` yourself: under the limit (exit 0), resume the same agent with "go"; over, start a fresh one of the same role with the pickup playbook.
 
 ## 5. Merge
 At hand-back (State "ready for gate"):
@@ -114,7 +114,7 @@ At hand-back (State "ready for gate"):
 ## 7. Your own context
 You're the longest-lived session, so you're the costliest per call.
 - Never read agents' transcripts, full diffs or test logs. Use `melon status`, `melon gate` and the agents' ≤10-line reports.
-- **At ~320k tokens of context, find a good stopping point, write the hand-off and stop.** A good stopping point: the merge in progress is finished, no agent is mid-launch, and nothing is half-recorded in the records. Don't start anything new to get there. Then write the hand-off (§8) and end the session. The next session cold-starts from step 0. Starting fresh is cheaper than carrying the history, and stopping here keeps you clear of auto-compaction (~400k on 1M-context models), which would summarize your history mid-work.
+- **At `context.limit` (melon.config.json), find a good stopping point, write the hand-off and stop.** `melon context --transcript <your session's .jsonl>` reads your context. A good stopping point: the merge in progress is finished, no agent is mid-launch, and nothing is half-recorded in the records. Don't start anything new to get there. Then write the hand-off (§8) and end the session. The next session cold-starts from step 0. Starting fresh is cheaper than carrying the history, and stopping here, before the host auto-compacts, keeps your history from being summarized mid-work.
 
 ## 8. Hand-off (end of every orchestrator session)
 Post `templates/handoff.md` (≤15 lines) as a comment on the direction record: in flight, next, why, open decisions, what would change the plan, last audit and escape rates. Then rewrite **Since you last looked** at the top of the owner list (≤5 lines, written for the owner). For the session's cost, including your own, run `melon ledger --since <session start date>`; per-PR ledgers leave orchestrator overhead out.
