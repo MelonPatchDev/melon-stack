@@ -48,6 +48,8 @@
 
 **Set the issue to `status:building` first,** then launch: a designer may refine a `status:ready` brief, and the label is what tells it the brief is now taken.
 
+**Launch through `melon launch <n> --role builder|reviewer`.** It prints the setup block below (agent name and type, branch and base sha, scratch folder, owned paths, what's in flight) and refuses, with the command that fixes it, when the tier label is below what the Owned paths need or a hotspot the issue needs is held. Paste its block as the prompt, then fill in ports and database and add what was decided since. Refused or `UNCHECKED`: fix it and re-run; never launch by hand around it.
+
 **Every prompt is self-contained.** The agent starts cold. A **builder** prompt carries:
 - the setup: worktree path (from the latest `main`), ports, database name, scratch folder;
 - the issue number and tier, and "follow melon-mode → build + <playbook>";
@@ -74,6 +76,7 @@ An agent that ends its turn waiting on something names exactly what it's waiting
 
 ## 4. While they work
 - **Checkpoints:** decide them yourself, using the reasoning order (melon-mode §3). Record the decision on the PR (Decisions). Label consequential, controversial or hard-to-reverse choices `owner-review`.
+- **A ruling that widens a builder's paths** updates the issue's Owned paths first, then re-runs `melon launch <n> --role builder --check`. A refusal names who holds each hotspot the wider paths need: hold the ruling until that merges.
 - **Owner-only actions** (money, accounts and keys, legal notices, commercial use, new third parties or new user data): label `needs-owner` and add the exact request under **Needs you** in the owner list (`templates/owner-list.md`). Build the recommended option behind config so review can still go ahead.
 - **The owner list is yours alone:** edit it in place; there are no copies elsewhere. Consequential decisions go under **Review later**. Record each answer where it applies (the work item, the decision log) before moving it to Done.
 - **New decisions** that outlive the current conversation (a checkpoint ruling, a design call that later issues depend on) go in the **decision log** with `melon decision add --for <work item>`, with where each will graduate. `melon gate` holds any PR that closes that work item until it names where the decision now lives. **When an outside source blocks the work, ask on the first confirmed failure;** don't retry for days first.
