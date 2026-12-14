@@ -39,7 +39,7 @@ export function main(args, config) {
       '## Brief',
       'Goal: fix each item at its root cause, with a test that would have caught it.',
       `Done check: \`melon check\` passes; each item above has a test or a stated reason it can't.`,
-      'Owned paths: the files each item names. Anything else goes back to the orchestrator.',
+      '**Owned paths:** the files each item names. Anything else goes back to the orchestrator.',
       '',
       `Closes on merge: ${nums}`,
     ].join('\n');

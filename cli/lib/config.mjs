@@ -34,6 +34,8 @@ export const DEFAULTS = {
   ci: { workflow: 'ci.yml', requiredFor: ['m', 'h'], batchAfterSMerges: 3 },
   batch: { minIssues: 3, labels: ['found-by-agent', 'bug'] },
   staleDays: 3,
+  // context.limit: over this many tokens of context, a builder hands back at its milestone.
+  context: { limit: 320_000 },
   status: { untieredLabels: [] },
   records: {},
   areas: [],

@@ -38,6 +38,7 @@ Lives at the target repo's root. Every field is optional except where a command 
 | `audits.rulesDoc` | `null` | audit | a reference doc with numbered sections (`## 3. …`); docs-drift checks `§N` references against it |
 | `audits.envExample` | `.env.example` | audit | where every env var must be listed |
 | `audits.allowedHosts` | `[]` | audit | known outbound hosts (data sources, providers) |
+| `context.limit` | `320000` | context, the commit hook | over this many tokens of context, a builder stops at its milestone and hands back; `--limit` overrides |
 
 ## Records and their defaults
 | Record | Default | Used by |

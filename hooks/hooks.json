@@ -1,0 +1,44 @@
+{
+  "description": "melon-stack: the launch check before a builder or reviewer starts, the context limit after a builder's git commit, and the orchestrator card with the board after a resume or compaction. Each runs the melon CLI and prints nothing when there's nothing to say.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/melon-hook.mjs\" launch",
+            "timeout": 60,
+            "onFailure": "block",
+            "statusMessage": "melon launch --check"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(git commit*)",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/melon-hook.mjs\" commit",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "resume|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/melon-hook.mjs\" session",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

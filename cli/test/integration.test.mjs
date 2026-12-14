@@ -299,6 +299,10 @@ test('batch --create groups small issues by area; skips M-tier and batched ones'
   assert.deepEqual(batch.labels, ['tier:s', 'area:web', 'maintenance', 'status:ready']);
   assert.match(batch.body, /- \[ \] #20 [\s\S]*#21[\s\S]*#22/);
   assert.ok(!batch.body.includes('#23'));
+  // The brief's Owned paths line is the bold label launch reads, so the batch's builder can start.
+  assert.match(batch.body, /^\*\*Owned paths:\*\* the files each item names/m);
+  const launch = t.run('launch', String(batch.number), '--role', 'builder', '--check');
+  assert.equal(launch.code, 0, launch.out);
   for (const n of [20, 21, 22]) {
     assert.ok(s.issues[n].labels.includes('batched'));
     assert.match(s.issues[n].comments[0].body, new RegExp(`Batched into #${batch.number}`));
@@ -759,6 +763,82 @@ test('context: the latest agent on an issue, and exit 1 over the limit', () => {
   r = t.run('context', '108', '--projects', projects, '--limit', '5000');
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /over 5k: hand back at this milestone/);
+});
+
+test('context --transcript: one transcript file, no issue; --quiet is silent under the limit; the limit comes from config', () => {
+  const t = setup();
+  const file = join(t.work, '..', 'agent-x.jsonl');
+  const call = (id, read) => JSON.stringify({ type: 'assistant', message: { id: `m${id}`, usage: { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: read, output_tokens: 1 } } });
+  writeFileSync(file, [call(1, 5000), call(2, 9000)].join('\n'));
+  let r = t.run('context', '--transcript', file);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.out, 'context: 9k context now (peak 9k, 2 calls)\n');
+  r = t.run('context', '--transcript', file, '--quiet');
+  assert.deepEqual(r, { code: 0, out: '' });
+  // context.limit from the repo's config; --limit beats it.
+  const cfgPath = join(t.work, 'melon.config.json');
+  writeFileSync(cfgPath, JSON.stringify({ ...JSON.parse(readFileSync(cfgPath, 'utf8')), context: { limit: 5000 } }));
+  r = t.run('context', '--transcript', file, '--quiet');
+  assert.equal(r.code, 1);
+  assert.equal(r.out, 'context: 9k context now (peak 9k, 2 calls) — over 5k: hand back at this milestone (pickup-and-pause playbook, Pause)\n');
+  assert.equal(t.run('context', '--transcript', file, '--quiet', '--limit', '10000').code, 0);
+  // Missing, unreadable or empty is never a pass.
+  r = t.run('context', '--transcript', join(t.work, 'nope.jsonl'), '--quiet');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /^context UNCHECKED: can't read .*nope\.jsonl \(ENOENT\)\. Not a pass\.\n$/);
+  writeFileSync(file, '{"type":"user"}\n');
+  r = t.run('context', '--transcript', file);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /context UNCHECKED: no calls with usage/);
+  // Usage: no file, or a file and an issue.
+  assert.equal(t.run('context', '--transcript').code, 2);
+  assert.equal(t.run('context', '108', '--transcript', file).code, 2);
+});
+
+test('context: the default limit is DEFAULTS.context.limit, 320000', async () => {
+  const { DEFAULTS } = await import('../lib/config.mjs');
+  assert.equal(DEFAULTS.context.limit, 320_000);
+  const t = setup();
+  const file = join(t.work, '..', 'agent-y.jsonl');
+  const call = (read) => JSON.stringify({ type: 'assistant', message: { id: `m${read}`, usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: read, output_tokens: 1 } } });
+  writeFileSync(file, call(320_000));
+  assert.equal(t.run('context', '--transcript', file).code, 0);
+  writeFileSync(file, call(320_001));
+  assert.equal(t.run('context', '--transcript', file).code, 1);
+});
+
+test('status --short: open PRs one line each, building items with no PR, the next 3 ready in direction order', () => {
+  const t = setup();
+  t.setState((s) => {
+    s.issues[107].body = '';
+    for (const n of [120, 121, 122, 123]) s.issues[n] = { ...s.issues[109], number: n, title: `Issue ${n}` };
+    s.issues[130] = { ...s.issues[109], number: 130, title: 'Issue 130', labels: ['tier:s', 'status:building'] };
+    s.issues[302].body = '## Order\n1. #122\n2. #120\n3. #109\n4. #121\n';
+    s.prs[8].body += '\n**System:** a long system line that the short form leaves out';
+  });
+  const r = t.run('status', '--short');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(
+    r.out,
+    [
+      '## Pull requests (4)',
+      '- #7 PR 7 [tier:s, ready] → #107',
+      '- #8 PR 8 [tier:m, draft] → #108',
+      '- #9 PR 9 [tier:?, ready] → #109',
+      '- #10 PR 10 [tier:s, ready, parked] → #110',
+      '',
+      '## Building, no PR yet (1)',
+      '- #130 Issue 130 [tier:s]',
+      '',
+      '## Next ready (3 of 4, direction order)',
+      '- #122 Issue 122 [tier:m]',
+      '- #120 Issue 120 [tier:m]',
+      '- #121 Issue 121 [tier:m]',
+      '',
+      'Full board: melon status',
+      '',
+    ].join('\n'),
+  );
 });
 
 test('init writes a manifest of git blob ids for the copy, and re-running rewrites it', () => {
