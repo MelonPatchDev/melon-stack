@@ -75,5 +75,6 @@ export function loadConfig(start) {
     throw new Error(`No ${CONFIG_FILE} found from ${start ?? process.cwd()} upward. Run \`melon init\`.`);
   }
   const raw = JSON.parse(readFileSync(file, 'utf8'));
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${file}: melon.config.json must be a JSON object`);
   return { ...merge(DEFAULTS, raw), root: dirname(file), file };
 }

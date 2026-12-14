@@ -26,12 +26,13 @@ function melon(cwd, args, timeout) {
   return { code: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), why };
 }
 
-/** A real `git commit` among the command's subcommands (the `if` filter is best-effort). */
+/**
+ * Any command with `commit` as a word of its own (not `commit-tree`, `--commit…`). Shell can't be
+ * parsed by a regex (`git -C "a b"`, `/usr/bin/git`, `env X=1 git`…), so this over-fires on purpose:
+ * an extra check costs a silent read, a missed one is the gap this hook closes (#57).
+ */
 export function isCommit(command) {
-  return String(command ?? '')
-    .split(/&&|\|\||[;|\n`]|\$\(|\(|\)/)
-    .map((part) => part.trim().replace(/^(?:\w+=\S*\s+)+/, ''))
-    .some((part) => /^git(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+commit(?=\s|$)/.test(part));
+  return /(?<![\w-])commit(?![\w-])/.test(String(command ?? ''));
 }
 
 /**
@@ -55,7 +56,7 @@ export function ownTranscript({ transcript_path: main, session_id: session, agen
 
 function launch(input) {
   const type = input.tool_input?.subagent_type;
-  const role = AGENTS[type];
+  const role = AGENTS[String(type ?? '').toLowerCase()];
   if (!role) return { code: 0 };
   if (!findConfig(input.cwd)) {
     return { code: 2, err: `UNCHECKED: no melon.config.json at or above ${input.cwd}; cd into the repo, then launch` };
@@ -72,7 +73,7 @@ function launch(input) {
 }
 
 function commit(input) {
-  if (input.agent_type !== 'melon-stack:melon-builder' || !isCommit(input.tool_input?.command)) return { code: 0 };
+  if (String(input.agent_type ?? '').toLowerCase() !== 'melon-stack:melon-builder' || !isCommit(input.tool_input?.command)) return { code: 0 };
   if (!findConfig(input.cwd)) return { code: 0 };
   const own = ownTranscript(input);
   if (!own.file) return { code: 2, err: `context UNCHECKED: ${own.why}. Run melon context <issue> yourself at this milestone.` };

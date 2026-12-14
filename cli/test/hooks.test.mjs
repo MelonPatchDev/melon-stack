@@ -229,11 +229,12 @@ test('commit hook: silent for non-builders and for commands with no git commit, 
     assert.deepEqual(t.hook('commit', { ...base, agent_type }), { code: 0, out: '', err: '' }, String(agent_type));
   }
   // The `if` filter runs the hook anyway on $(), backticks and $VAR: the script checks itself.
-  for (const command of ['echo $(date)', 'echo `date`', 'git status', 'git log --grep commit', 'echo "git commit"', 'npm run commit', 'git commit-tree abc -m x', 'git -C x commit-graph write']) {
+  for (const command of ['echo $(date)', 'echo `date`', 'git status', 'git commit-tree abc -m x', 'git -C x commit-graph write', 'git merge --no-commit x', 'git log --commit-header']) {
     const r = t.hook('commit', { ...base, agent_type: 'melon-stack:melon-builder', agent_id: 'gone', tool_input: { command } });
     assert.deepEqual(r, { code: 0, out: '', err: '' }, command);
   }
-  for (const command of ['git commit -m x', 'git -C x commit -m y', 'cd /x && git commit -qm y', 'FOO=1 git -C sub commit --amend', 'npm test; git commit -m x', '(git add . && git commit -m z)']) {
+  // Any standalone `commit` fires: shell isn't parsed, so every git form is caught (over-firing is a silent check).
+  for (const command of ['git -C "a b" commit -m x', 'git -c "user.name=A B" commit -m x', 'GIT_X="A B" git commit -m x', 'git --git-dir .git commit -m x', 'git --git-dir=/a/.git commit -m x', '/usr/bin/git commit -m x', 'command git commit -m x', 'env GIT_X=1 git commit -m x', 'git commit -m x', 'git -C x commit -m y', 'cd /x && git commit -qm y', 'FOO=1 git -C sub commit --amend', 'npm test; git commit -m x', '(git add . && git commit -m z)']) {
     assert.equal(t.hook('commit', { ...base, agent_type: 'melon-stack:melon-builder', tool_input: { command } }).code, 2, command);
   }
 });
@@ -335,4 +336,33 @@ test('commit hook: a context.limit that isn\'t a number is UNCHECKED, not silenc
   const r = t.hook('commit', { agent_type: 'melon-stack:melon-builder', agent_id: 'abc', session_id: 'S1', transcript_path: t.mainTranscript, tool_input: { command: 'git commit -m x' } });
   assert.equal(r.code, 2);
   assert.match(r.err, /^context UNCHECKED: the limit "300k" isn't a number of tokens/);
+});
+
+test('launch hook: subagent_type matches whatever its case; a "<role> #<n>" description keeps its role whatever follows', () => {
+  const t = setup();
+  t.setState((s) => {
+    s.issues[1].labels = ['tier:m'];
+  });
+  assert.deepEqual(t.hook('launch', agent('melon-stack:Melon-Builder', 'builder #1')), { code: 0, out: '', err: '' });
+  assert.ok(t.calls().length > 0, 'the launch check ran');
+  let r = t.hook('launch', agent('MELON-STACK:MELON-REVIEWER', 'builder #1'));
+  assert.equal(r.code, 2);
+  assert.match(r.err, /needs the description "reviewer #1"/);
+  r = t.hook('launch', agent('melon-stack:melon-reviewer', 'reviewer #1: re-review the fix'));
+  assert.deepEqual(r, { code: 0, out: '', err: '' });
+});
+
+test('a melon.config.json that isn\'t a JSON object is refused by every hook, never a pass', () => {
+  for (const root of ['null', '[]', '3']) {
+    const t = setup();
+    writeFileSync(join(t.work, 'melon.config.json'), root);
+    let r = t.hook('launch', agent('melon-stack:melon-builder', 'builder #1'));
+    assert.equal(r.code, 2, root);
+    assert.match(r.err, /melon\.config\.json must be a JSON object/);
+    r = t.hook('commit', { agent_type: 'melon-stack:melon-builder', agent_id: 'abc', session_id: 'S1', transcript_path: t.mainTranscript, tool_input: { command: 'git commit -m x' } });
+    assert.equal(r.code, 2, root);
+    assert.match(r.err, /must be a JSON object/);
+    r = t.hook('session', { source: 'resume' });
+    assert.match(r.out, /\nstate UNCHECKED: .*must be a JSON object; run melon status\n$/);
+  }
 });

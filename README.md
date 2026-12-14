@@ -145,7 +145,7 @@ The plugin ships three [Claude Code hooks](https://code.claude.com/docs/en/hooks
 
 - **Claude Code v2.1.295 or later.** The launch hook sets `"onFailure": "block"` ("Block the action when a hook fails"), so a crash or a timeout (60 s) also blocks the launch: re-run it once `gh` answers. Older versions ignore the field, and a hook that fails there lets the launch through.
 - Plugin hooks also fire inside subagents, whose hook input carries `agent_type` (plugin-scoped, such as `melon-stack:melon-builder`) and `agent_id` ("Common input fields"). The commit hook finds the builder's own transcript at `<session>/subagents/agent-<agent_id>.jsonl` beside the main session's `transcript_path` ("SubagentStop input").
-- The commit hook's `if` is `Bash(git *)` ("How `if` patterns match Bash commands"), wide enough for `git -C <dir> commit`; the script then speaks only for a real `git commit` subcommand (not `commit-tree`), however the host filtered.
+- The commit hook's `if` is `Bash(git *)` ("How `if` patterns match Bash commands"), wide enough for `git -C <dir> commit`. The script then runs the check for any command with `commit` as a word of its own (not `commit-tree` or `--no-commit`): it doesn't parse shell, so it may check a command that isn't a commit, but it never misses one.
 - Exit codes: 2 blocks a `PreToolUse` call and shows stderr to Claude after a `PostToolUse` ("Exit code 2 behavior per event"). `SessionStart` stdout is added to the context ("SessionStart").
 - `MELON_HOOK_DUMP=<file>` makes each hook append its input JSON to that file, to see what your Claude Code version sends.
 

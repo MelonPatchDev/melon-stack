@@ -77,7 +77,9 @@ const ROLES = [
   ['design', /\bdesign\b/i],
   ['orchestrator', /\borchestrat/i],
 ];
-const roleOf = (description) => ROLES.find(([, re]) => re.test(description))?.[0] ?? null;
+/** A description that starts "<role> #<n>" is that role, whatever words follow ("reviewer #12: re-review the fix"). */
+const LEADING = new RegExp(`^\\s*(${ROLES.map(([name]) => name).join('|')})\\s+#\\d+`, 'i');
+const roleOf = (description) => LEADING.exec(description)?.[1].toLowerCase() ?? ROLES.find(([, re]) => re.test(description))?.[0] ?? null;
 
 /** A top-level session with no issue, by the skills it ran: a designer's, or the orchestrator's. */
 function roleBySkills(skills) {
