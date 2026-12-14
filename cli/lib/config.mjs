@@ -34,6 +34,8 @@ export const DEFAULTS = {
   ci: { workflow: 'ci.yml', requiredFor: ['m', 'h'], batchAfterSMerges: 3 },
   batch: { minIssues: 3, labels: ['found-by-agent', 'bug'] },
   staleDays: 3,
+  // context.limit: over this many tokens of context, a builder hands back at its milestone.
+  context: { limit: 320_000 },
   status: { untieredLabels: [] },
   records: {},
   areas: [],
@@ -73,5 +75,6 @@ export function loadConfig(start) {
     throw new Error(`No ${CONFIG_FILE} found from ${start ?? process.cwd()} upward. Run \`melon init\`.`);
   }
   const raw = JSON.parse(readFileSync(file, 'utf8'));
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${file}: melon.config.json must be a JSON object`);
   return { ...merge(DEFAULTS, raw), root: dirname(file), file };
 }

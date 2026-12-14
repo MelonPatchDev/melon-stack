@@ -120,10 +120,10 @@ Companions we recommend but don't bundle: Anthropic's [`frontend-design`](https:
 | `melon focus <pr> [--diff]` | the files a reviewer must read in depth, and their diff alone |
 | `melon merge <pr>` | gate → CI per tier (and for an S PR whose checks didn't all run) → squash → daily-log line with the measured ledger → graduated decisions leave the log → batch CI on `main`; run again to finish a merge that stopped part-way |
 | `melon ledger <pr>` · `--since <date>` | what the PR really cost, by role, from the session transcripts, counting a session only for its calls on the PR's branch · over a period, work vs. overhead (design and the orchestrator's own sessions, split), per merged PR |
-| `melon context <issue>` | how full the latest agent on the issue is right now; exit 1 over the limit, so a builder hands back at that milestone |
+| `melon context <issue>` · `--transcript <file>` | how full the latest agent on the issue (or that one transcript) is right now; exit 1 over `context.limit`, so a builder hands back at that milestone; `--quiet` says nothing under it |
 | `melon escapes [--since <date>] [--settle <days>] [--cost]` | per tier, how many settled merged PRs later needed a fix (`Caused by: #<pr>`), with median cost beside it |
 | `melon launch <issue> --role builder\|reviewer [--check]` | the setup block for one agent (branch, base sha, scratch, agent name and type, owned paths, what's in flight); exit 1 with the fix when the tier label is below the Owned paths' floor or a needed hotspot is held, `UNCHECKED` when a read fails; `--check` is silent on pass |
-| `melon status` | the live board: in flight, ready (dependencies closed) in the direction record's order, ready work not placed yet, what each item unlocks, hotspots |
+| `melon status [--short]` | the live board: in flight, ready (dependencies closed) in the direction record's order, ready work not placed yet, what each item unlocks, hotspots; `--short`: open PRs, building items and the next 3 ready |
 | `melon decision add --for <#n> --text "…"` | adds an open decision to the log with the next free `D<n>`; safe with several writers |
 | `melon direction place <#n> --why "…" [--after <#m>]` | puts a work item in the direction record's order; safe with several writers |
 | `melon records [--check]` | where each record lives in this repo (decision log, owner list, direction, …) |
@@ -132,6 +132,22 @@ Companions we recommend but don't bundle: Anthropic's [`frontend-design`](https:
 | `melon labels [--apply]` · `melon init` | create missing labels · vendor the CLI |
 
 Configure it with `melon.config.json` ([reference](docs/config.md), [example](examples/monorepo.config.json)).
+
+## Hooks
+
+The plugin ships three [Claude Code hooks](https://code.claude.com/docs/en/hooks) in [`hooks/hooks.json`](hooks/hooks.json). Each is a thin adapter ([`hooks/melon-hook.mjs`](hooks/melon-hook.mjs)) around a `melon` command, so a host without hooks can run the same commands by hand. They print nothing when there's nothing to say, and stay silent in a folder with no `melon.config.json`.
+
+| Event | Runs | Says something when |
+|---|---|---|
+| `PreToolUse` on `Agent`, for `melon-stack:melon-builder` and `melon-stack:melon-reviewer` | `melon launch <n> --role <r> --check` | the description isn't `builder #<n>` / `reviewer #<n>`, `melon launch` refuses or can't check, or there's no `melon.config.json` at or above the session's directory: the launch is blocked, with the fix |
+| `PostToolUse` on a builder's `git commit` | `melon context --transcript <the builder's own transcript> --quiet` | the builder is over `context.limit` (hand back at this milestone), or its transcript can't be found or read (`context UNCHECKED`) |
+| `SessionStart` on `resume` or `compact`, off an issue branch | prints [the orchestrator card](skills/melon-mode/cards/orchestrator.md), then `melon status --short` | always, in under 10,000 characters; `state UNCHECKED` when the board can't be read |
+
+- **Claude Code v2.1.295 or later.** The launch hook sets `"onFailure": "block"` ("Block the action when a hook fails"), so a crash or a timeout (60 s) also blocks the launch: re-run it once `gh` answers. Older versions ignore the field, and a hook that fails there lets the launch through.
+- Plugin hooks also fire inside subagents, whose hook input carries `agent_type` (plugin-scoped, such as `melon-stack:melon-builder`) and `agent_id` ("Common input fields"). The commit hook finds the builder's own transcript at `<session>/subagents/agent-<agent_id>.jsonl` beside the main session's `transcript_path` ("SubagentStop input").
+- The commit hook's `if` is `Bash(git *)` ("How `if` patterns match Bash commands"), wide enough for `git -C <dir> commit`. The script then runs the check for any command with `commit` as a word of its own (not `commit-tree` or `--no-commit`): it doesn't parse shell, so it may check a command that isn't a commit, but it never misses one.
+- Exit codes: 2 blocks a `PreToolUse` call and shows stderr to Claude after a `PostToolUse` ("Exit code 2 behavior per event"). `SessionStart` stdout is added to the context ("SessionStart").
+- `MELON_HOOK_DUMP=<file>` makes each hook append its input JSON to that file, to see what your Claude Code version sends.
 
 ## Principles
 

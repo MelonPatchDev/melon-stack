@@ -15,7 +15,9 @@ export const help = `melon status [--no-slots]
   Ready items are listed in the order the direction record first mentions them; ready items it
   doesn't mention yet are listed apart, for the orchestrator to place.
   Record issues (decision log, owner list, direction, daily log) are left out.
-  --no-slots  skip the per-PR file reads (faster; no hotspot/migration tags)`;
+  --no-slots  skip the per-PR file reads (faster; no hotspot/migration tags)
+  --short     the board in brief (the session-start hook prints it): open PRs one line each,
+              building items with no PR, and the next 3 ready; each list capped`;
 
 const rank = (t) => TIERS.indexOf(t);
 const days = (iso) => (Date.now() - Date.parse(iso)) / 86_400_000;
@@ -81,9 +83,9 @@ export function main(args, config) {
     ghJson(['pr', 'list', '--state', 'open', '--limit', '100', '--json', 'number,body']).map((p) => [p.number, p.body]),
   );
   const inPr = new Set();
+  const prRows = [];
+  const out = [];
 
-  console.log('## Pull requests');
-  if (prs.length === 0) console.log('none open');
   for (const p of prs) {
     const closes = closedIssues(bodies.get(p.number));
     closes.forEach((n) => inPr.add(n));
@@ -97,9 +99,11 @@ export function main(args, config) {
       if (held.length) tags.push(`holds ${held.join('+')}`);
       if (addsMigration(files, config.migrations)) tags.push('MIGRATION');
     }
-    console.log(`- #${p.number} ${p.title} [${tags.join(', ')}]${closes.length ? ` → ${refs(closes)}` : ''}`);
+    const row = `- #${p.number} ${p.title} [${tags.join(', ')}]${closes.length ? ` → ${refs(closes)}` : ''}`;
+    prRows.push(row);
+    out.push(row);
     const system = labelLine(bodies.get(p.number), 'System');
-    if (system) console.log(`    system: ${system.length > 140 ? `${system.slice(0, 137)}...` : system}`);
+    if (system) out.push(`    system: ${system.length > 140 ? `${system.slice(0, 137)}...` : system}`);
   }
 
   const { ready, waiting, unlocks } = readiness(issues);
@@ -118,10 +122,30 @@ export function main(args, config) {
         ['Ready, not in direction yet (place each, or say why it waits)', readyNow.filter((i) => !order.has(i.number)).map((i) => line(i))],
       ]
     : [['Ready to start (dependencies closed; direction record not found, so unordered)', readyNow.map((i) => line(i))]];
+  const building = issues.filter((i) => i.labels.includes('status:building') && !inPr.has(i.number)).map((i) => line(i));
+  if (args.flags.short) {
+    const capped = (rows, max) => [...rows.slice(0, max), ...(rows.length > max ? [`- … ${rows.length - max} more`] : [])];
+    const ready = readyGroups.flatMap(([, rows]) => rows);
+    const short = [
+      `## Pull requests (${prRows.length})`,
+      ...(prRows.length ? capped(prRows, 15) : ['none open']),
+      ...(building.length ? ['', `## Building, no PR yet (${building.length})`, ...capped(building, 10)] : []),
+      '',
+      `## Next ready (${Math.min(3, ready.length)} of ${ready.length}${order ? ', direction order' : ', no direction record'})`,
+      ...(ready.length ? ready.slice(0, 3) : ['none']),
+      '',
+      'Full board: melon status',
+    ];
+    console.log(short.join('\n'));
+    return 0;
+  }
+  console.log('## Pull requests');
+  if (prs.length === 0) console.log('none open');
+  out.forEach((l) => console.log(l));
   const groups = [
     ...readyGroups,
     ['Waiting on dependencies', waiting.filter(({ issue }) => !inPr.has(issue.number)).map(({ issue, on }) => line(issue, ` · waits on ${refs(on)}`))],
-    ['Building (no PR yet)', issues.filter((i) => i.labels.includes('status:building') && !inPr.has(i.number)).map((i) => line(i))],
+    ['Building (no PR yet)', building],
     ['Blocked', issues.filter((i) => i.labels.includes('status:blocked')).map((i) => line(i))],
     ['Needs owner', issues.filter((i) => i.labels.includes('needs-owner')).map((i) => line(i))],
     ['No tier yet', issues.filter((i) => tierFromLabels(i.labels).count === 0).map((i) => line(i))],
