@@ -31,7 +31,7 @@ export function isCommit(command) {
   return String(command ?? '')
     .split(/&&|\|\||[;|\n`]|\$\(|\(|\)/)
     .map((part) => part.trim().replace(/^(?:\w+=\S*\s+)+/, ''))
-    .some((part) => /^git(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+commit\b/.test(part));
+    .some((part) => /^git(?:\s+(?:-[Cc]\s+\S+|--?[\w-]+(?:=\S+)?))*\s+commit(?=\s|$)/.test(part));
 }
 
 /**

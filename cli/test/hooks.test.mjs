@@ -105,7 +105,7 @@ test('hooks.json: three events, one adapter, the launch hook fails closed', () =
   }
   assert.equal(pre.hooks[0].onFailure, 'block');
   assert.equal(pre.hooks[0].timeout, 60);
-  assert.equal(post.hooks[0].if, 'Bash(git commit*)');
+  assert.equal(post.hooks[0].if, 'Bash(git *)'); // `git -C <dir> commit` too; the script filters
   assert.equal(post.hooks[0].onFailure, undefined);
   assert.equal(start.hooks[0].onFailure, undefined);
 });
@@ -229,11 +229,11 @@ test('commit hook: silent for non-builders and for commands with no git commit, 
     assert.deepEqual(t.hook('commit', { ...base, agent_type }), { code: 0, out: '', err: '' }, String(agent_type));
   }
   // The `if` filter runs the hook anyway on $(), backticks and $VAR: the script checks itself.
-  for (const command of ['echo $(date)', 'echo `date`', 'git status', 'git log --grep commit', 'echo "git commit"', 'npm run commit']) {
+  for (const command of ['echo $(date)', 'echo `date`', 'git status', 'git log --grep commit', 'echo "git commit"', 'npm run commit', 'git commit-tree abc -m x', 'git -C x commit-graph write']) {
     const r = t.hook('commit', { ...base, agent_type: 'melon-stack:melon-builder', agent_id: 'gone', tool_input: { command } });
     assert.deepEqual(r, { code: 0, out: '', err: '' }, command);
   }
-  for (const command of ['git commit -m x', 'cd /x && git commit -qm y', 'FOO=1 git -C sub commit --amend', 'npm test; git commit -m x', '(git add . && git commit -m z)']) {
+  for (const command of ['git commit -m x', 'git -C x commit -m y', 'cd /x && git commit -qm y', 'FOO=1 git -C sub commit --amend', 'npm test; git commit -m x', '(git add . && git commit -m z)']) {
     assert.equal(t.hook('commit', { ...base, agent_type: 'melon-stack:melon-builder', tool_input: { command } }).code, 2, command);
   }
 });
@@ -327,4 +327,12 @@ test('session hook: a big board stays under the 10,000-character cap', () => {
   assert.match(r.out, /## Pull requests \(61\)\n(- #.*\n){15}- … 46 more\n/);
   assert.match(r.out, /## Building, no PR yet \(31\)\n(- #.*\n){10}- … 21 more\n/);
   assert.match(r.out, /Full board: melon status\n$/);
+});
+
+test('commit hook: a context.limit that isn\'t a number is UNCHECKED, not silence', () => {
+  const t = setup();
+  writeFileSync(join(t.work, 'melon.config.json'), JSON.stringify({ context: { limit: '300k' } }));
+  const r = t.hook('commit', { agent_type: 'melon-stack:melon-builder', agent_id: 'abc', session_id: 'S1', transcript_path: t.mainTranscript, tool_input: { command: 'git commit -m x' } });
+  assert.equal(r.code, 2);
+  assert.match(r.err, /^context UNCHECKED: the limit "300k" isn't a number of tokens/);
 });

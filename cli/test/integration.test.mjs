@@ -782,6 +782,17 @@ test('context --transcript: one transcript file, no issue; --quiet is silent und
   assert.equal(r.code, 1);
   assert.equal(r.out, 'context: 9k context now (peak 9k, 2 calls) — over 5k: hand back at this milestone (pickup-and-pause playbook, Pause)\n');
   assert.equal(t.run('context', '--transcript', file, '--quiet', '--limit', '10000').code, 0);
+  // A limit that isn't a number refuses (exit 2) rather than passing silently.
+  for (const bad of [['--limit', '300k'], ['--limit', '0'], ['--limit']]) {
+    r = t.run('context', '--transcript', file, '--quiet', ...bad);
+    assert.equal(r.code, 2, bad.join(' '));
+    assert.match(r.out, /^context UNCHECKED: the limit .* isn't a number of tokens/);
+  }
+  writeFileSync(cfgPath, JSON.stringify({ ...JSON.parse(readFileSync(cfgPath, 'utf8')), context: { limit: '300k' } }));
+  r = t.run('context', '108', '--quiet');
+  assert.equal(r.code, 2);
+  assert.match(r.out, /the limit "300k" isn't a number of tokens: fix context.limit in melon.config.json/);
+  writeFileSync(cfgPath, JSON.stringify({ ...JSON.parse(readFileSync(cfgPath, 'utf8')), context: { limit: 5000 } }));
   // Missing, unreadable or empty is never a pass.
   r = t.run('context', '--transcript', join(t.work, 'nope.jsonl'), '--quiet');
   assert.equal(r.code, 1);

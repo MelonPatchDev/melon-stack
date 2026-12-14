@@ -24,7 +24,12 @@ const report = (who, t, limit, quiet) => {
 };
 
 export function main(args, config) {
-  const limit = Number(args.flags.limit ?? config.context.limit);
+  const raw = args.flags.limit ?? config.context.limit;
+  const limit = Number(raw);
+  if (raw === true || raw === '' || raw === null || !Number.isFinite(limit) || limit <= 0) {
+    console.log(`context UNCHECKED: the limit ${JSON.stringify(raw)} isn't a number of tokens: fix context.limit in melon.config.json, or pass --limit <tokens>.`);
+    return 2;
+  }
   const quiet = Boolean(args.flags.quiet);
   if (args.flags.transcript !== undefined) {
     const file = args.flags.transcript;

@@ -21,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(git commit*)",
+            "if": "Bash(git *)",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/melon-hook.mjs\" commit",
             "timeout": 30
           }
