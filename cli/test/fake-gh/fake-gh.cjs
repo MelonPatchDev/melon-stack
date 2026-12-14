@@ -24,6 +24,10 @@ const prJson = (p) => ({ ...p, labels: labelObjs(p.labels) });
 const issueJson = (i) => ({ ...i, labels: labelObjs(i.labels) });
 const now = () => new Date(Date.now() + (state.tick = (state.tick ?? 0) + 1) * 1000).toISOString();
 
+// failOn: calls (argv joined, by prefix) that fail like a network error, for UNCHECKED paths.
+const failing = (state.failOn ?? []).find((prefix) => argv.join(' ').startsWith(prefix));
+if (failing) fail(`error connecting to api.github.com (fake: ${failing})\nsecond line`);
+
 const [group, cmd, num] = argv;
 const pr = () => state.prs[num] ?? fail(`no PR ${num}`);
 const issue = () => state.issues[num] ?? fail(`no issue ${num}`);
