@@ -1,5 +1,5 @@
 {
-  "$comment": "melon-stack builds itself with melon-stack. Field reference: docs/config.md. CI (.github/workflows/ci.yml, npm test) is the evidence for M and H PRs; S PRs use `melon check --record`.",
+  "$comment": "melon-stack builds itself with melon-stack. Field reference: docs/config.md. CI (.github/workflows/ci.yml, npm test) is the evidence for M and H PRs; S PRs use `melon check --record`, and main gets batch CI after S merges (default ci.batchAfterSMerges).",
   "mainBranch": "main",
   "timeZone": "UTC",
   "checks": [
@@ -26,8 +26,7 @@
     { "name": "melon-mode", "paths": ["skills/melon-mode/SKILL.md"] }
   ],
   "ci": {
-    "requiredFor": ["m", "h"],
-    "batchAfterSMerges": 1000
+    "requiredFor": ["m", "h"]
   },
   "audits": {
     "sourceGlobs": ["cli/**/*.mjs"],
