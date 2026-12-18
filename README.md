@@ -115,7 +115,7 @@ Companions we recommend but don't bundle: Anthropic's [`frontend-design`](https:
 
 | Command | Does |
 |---|---|
-| `melon check [--full] [--record <pr>]` | runs the checks for the changed paths; prints **only failures**, and a last line with the result; a check whose `needs` probe fails is **not run**, never passed; `--record` posts the pass, pinned to the commit, listing any check that didn't run |
+| `melon check [--full \| --affected] [--record <pr>]` | runs the checks for the changed paths; prints **only failures**, and a last line with the result; a check whose `needs` probe fails is **not run**, never passed; `--record` posts the pass, pinned to the commit, listing any check that didn't run; `--affected` is the builder's pre-push run (each check's `affected` command for the changed packages only, `ciOnly` checks left to CI), since CI is the evidence for M and H |
 | `melon gate <pr> [--fix]` | the mechanical merge conditions: tier, PR sections, TODOs, hotspots, migration slot, clean merge, decisions graduated, test plan and verdict |
 | `melon focus <pr> [--diff]` | the files a reviewer must read in depth, and their diff alone |
 | `melon merge <pr>` | gate → CI per tier (and for an S PR whose checks didn't all run) → squash → daily-log line with the measured ledger → graduated decisions leave the log → batch CI on `main`; run again to finish a merge that stopped part-way |
