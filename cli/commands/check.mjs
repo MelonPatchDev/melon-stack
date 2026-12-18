@@ -4,10 +4,11 @@ import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'no
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { comment } from '../lib/github.mjs';
+import { affectedPlan } from '../lib/affected.mjs';
 import { failureExcerpt, selectChecks } from '../lib/rules.mjs';
 import { git, tryRun } from '../lib/sh.mjs';
 
-export const help = `melon check [--full] [--only <a,b>] [--skip <a,b>] [--keep-going] [--record <pr>] [--list] [--no-lock]
+export const help = `melon check [--full | --affected] [--only <a,b>] [--skip <a,b>] [--keep-going] [--record <pr>] [--list] [--no-lock]
   Runs the configured checks whose paths match the files changed since the merge base with
   main (committed and uncommitted). Full output goes to .melon/logs/<check>.log; only failing
   lines are printed. A check with \`needs\` (a shell probe, e.g. "docker info") that fails here is
@@ -15,6 +16,13 @@ export const help = `melon check [--full] [--only <a,b>] [--skip <a,b>] [--keep-
   second one waits for the lock (in the temp dir) and says who holds it. The last line is always the result:
   "melon check: PASS|FAIL|INCOMPLETE (…)". Don't pipe the output; it's already short.
   --full         run every check
+  --affected     the pre-push run for M/H, whose evidence is CI: each selected check with an
+                 \`affected\` command runs it for the changed packages only (\`{packages}\`: the
+                 nearest dirs with a package.json, within the root's workspaces when declared; a
+                 changed file at the root or in no package runs that check's full \`run\`). Checks
+                 without one run as usual; \`ciOnly\` checks are "left to CI", never passed, unless
+                 --only names them. The result line ends with "affected: <packages>". Not with
+                 --full; not with --record (S evidence is the path-selected run, not a narrower one)
   --only <a,b>   run exactly these checks (by name), whatever changed; the record's mode is
                  "only", and the rest of the selection is listed as skipped
   --skip <a,b>   run the selection (or the --only list) minus these, listed as skipped. A skipped
@@ -141,6 +149,15 @@ export async function main(args, config) {
     return 2;
   }
   const full = args.flags.full === true;
+  const affected = args.flags.affected === true;
+  if (affected && full) {
+    console.log('--affected and --full contradict each other: pick one');
+    return 2;
+  }
+  if (affected && args.flags.record) {
+    console.log('--affected is not recorded: S evidence is `melon check --record` (the path-selected checks in full), and M/H evidence is CI');
+    return 2;
+  }
   const { paths, dirty } = changedPaths(config);
   const selected = selectChecks(config.checks, paths, { full, docsOnlyGlobs: config.docsOnly });
   let only, skip;
@@ -156,7 +173,19 @@ export async function main(args, config) {
   // Selected (by paths or --full) but left out by choice: never a pass, so recorded like not run.
   const skippedByChoice = selected.filter((c) => !checks.includes(c)).map((c) => c.name);
   const skipNote = skippedByChoice.length ? `skipped: ${skippedByChoice.join(', ')}` : '';
+  // --affected: a narrower command per check, and ciOnly checks handed to CI (never a pass).
+  const plan = affected ? affectedPlan(config.root, checks, paths, { keep: only ?? [] }) : null;
+  const toRun = plan ? plan.run.map((p) => p.check) : checks;
+  const commandOf = (c) => plan?.run.find((p) => p.check === c).command ?? c.run;
+  const leftNote = plan?.leftToCi.length ? `left to CI: ${plan.leftToCi.join(', ')}` : '';
+  const modeNote = plan ? [`affected: ${plan.packages.join(' ') || 'no package'}`, leftNote].filter(Boolean).join('; ') : '';
 
+  if (args.flags.list && plan) {
+    console.log(`${paths.length} changed path(s); ${modeNote}. Would run:${toRun.length ? '' : ' nothing'}`);
+    for (const p of plan.run) console.log(`  ${p.check.name}: ${p.command}${p.full ? `  (full: ${p.full})` : ''}`);
+    if (skipNote) console.log(`  ${skipNote}`);
+    return 0;
+  }
   if (args.flags.list) {
     console.log(`${paths.length} changed path(s). Would run: ${checks.map((c) => c.name).join(', ') || 'nothing'}${skipNote ? `; ${skipNote}` : ''}`);
     return 0;
@@ -172,7 +201,8 @@ export async function main(args, config) {
   mkdirSync(logDir, { recursive: true });
   const results = [];
   const excerpts = [];
-  for (const c of checks) {
+  for (const c of plan?.leftToCi ?? []) console.log(`– ${c} left to CI`);
+  for (const c of toRun) {
     if (c.needs) {
       const probe = spawnSync(c.needs, { cwd: config.root, shell: true, encoding: 'utf8', env: process.env });
       if (probe.status !== 0) {
@@ -181,8 +211,10 @@ export async function main(args, config) {
         continue;
       }
     }
+    const whyFull = plan?.run.find((p) => p.check === c).full;
+    if (whyFull) console.log(`  ${c.name}: full run (${whyFull})`);
     const started = Date.now();
-    const r = spawnSync(c.run, { cwd: config.root, shell: true, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: process.env });
+    const r = spawnSync(commandOf(c), { cwd: config.root, shell: true, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: process.env });
     const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
     // Encoded, so a name with / (or ..) stays one file in the log dir.
     const log = join(logDir, `${encodeURIComponent(c.name)}.log`);
@@ -203,8 +235,8 @@ export async function main(args, config) {
   const failed = results.filter((r) => r.ok === false).map((r) => r.name);
   const ran = results.filter((r) => r.ok !== null).map((r) => r.name);
   const notRun = results.filter((r) => r.ok === null).map((r) => r.name);
-  const passed = failed.length === 0 && results.length === checks.length;
-  const stopped = checks.slice(results.length).map((c) => c.name);
+  const passed = failed.length === 0 && results.length === toRun.length;
+  const stopped = toRun.slice(results.length).map((c) => c.name);
   if (stopped.length) console.log(`(${stopped.length} later check(s) not run; --keep-going runs them)`);
 
   if (args.flags.record) {
@@ -234,9 +266,10 @@ export async function main(args, config) {
     }
   }
   // Always last, so a piped tail still shows the result.
-  const also = skipNote ? `; ${skipNote}` : '';
-  if (failed.length) console.log(`melon check: FAIL (${failed.join(', ')})`);
-  else if (stopped.length) console.log(`melon check: FAIL (stopped; ${stopped.length} not run)`);
+  const also = [skipNote, modeNote].filter(Boolean).map((n) => `; ${n}`).join('');
+  const mode = modeNote ? `; ${modeNote}` : '';
+  if (failed.length) console.log(`melon check: FAIL (${failed.join(', ')}${mode})`);
+  else if (stopped.length) console.log(`melon check: FAIL (stopped; ${stopped.length} not run${mode})`);
   else if (notRun.length) console.log(`melon check: INCOMPLETE (${ran.length} passed; not run here: ${notRun.join(', ')}${also})`);
   else console.log(`melon check: PASS (${ran.length} run${also})`);
   return passed ? 0 : 1;
