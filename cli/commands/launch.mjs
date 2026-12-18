@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { getIssue, getPrFiles, listOpenIssues } from '../lib/github.mjs';
 import { closedIssues, hotspotsHeld, labelLine, TIERS, tierFromLabels } from '../lib/rules.mjs';
 import { ghJson, tryRun } from '../lib/sh.mjs';
+import { triageLine } from './finding.mjs';
 import { transcriptRoot } from './ledger.mjs';
 import { eligibleTier, lineItems, tierWarning } from './status.mjs';
 
@@ -14,6 +15,7 @@ export const help = `melon launch <issue> --role builder|reviewer [--check]
   and subagent_type, owned paths, and what's in flight beside it. A reviewer block has no worktree.
   Refuses when:
     - the issue is closed, has no tier label or more than one, or its brief has no Owned paths line;
+    - the issue is parked (an agent's finding, or side work): it's started only once triaged;
     - the tier label is below what the Owned paths need (the fix is the relabel command it prints);
     - a hotspot the issue needs (its Owned paths overlap it, or its "Hotspots it may touch" line
       names it) is held by another open PR (not parked, not closing this issue) or claimed by a
@@ -84,6 +86,7 @@ function slug(title) {
 function checks(n, role, config, issue) {
   const problems = [];
   if (issue.state && issue.state !== 'OPEN') problems.push(`#${n} is closed: launch only open work.`);
+  if (issue.labels.includes('parked')) problems.push(triageLine(n));
   const { tier, count } = tierFromLabels(issue.labels);
   if (count === 0) problems.push(`#${n} has no tier label: gh issue edit ${n} --add-label tier:<s|m|h>`);
   if (count > 1) {

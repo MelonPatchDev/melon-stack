@@ -75,7 +75,8 @@ if (group === 'api') {
   issue().comments.push({ body: flag('body'), createdAt: now() });
   save();
 } else if (group === 'issue' && cmd === 'edit') {
-  issue().labels.push(...flags('add-label'));
+  const i = issue();
+  i.labels = [...i.labels.filter((l) => !flags('remove-label').includes(l)), ...flags('add-label')];
   // raceOnEdit[n]: another writer's whole-body edit lands right after this one, once.
   const race = state.raceOnEdit?.[num];
   if (race !== undefined) delete state.raceOnEdit[num];
