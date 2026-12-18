@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { encodeProjectDir } from '../lib/ledger.mjs';
+import { causedBy } from '../lib/rules.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const CLI = join(here, '..', 'melon.mjs');
@@ -1807,4 +1808,175 @@ test('gate: a held hotspot raises the tier only when a logic file holds it (#79)
   t.setState((s) => (s.files[7] = [{ filename: 'src/notes.md', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-x\n+y' }]));
   r = t.run('gate', '7');
   assert.match(r.out, /✓ tier label — tier:s\n/);
+});
+
+// #92: an agent's finding lands parked, and nothing starts it until it's triaged.
+const TRIAGE = (n) =>
+  `#${n} is parked: triage it first. Start it only if it's MVP-path work or a bug on a live user path, or the owner asked; then: gh issue edit ${n} --remove-label parked`;
+const created = (t) => t.calls().filter((c) => c.startsWith('issue create'));
+
+test('finding files a parked, found-by-agent issue in its area and prints the URL (#92)', () => {
+  const t = setup();
+  let r = t.run('finding', 'x', '--area', 'web', '--body', 'y');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.out, 'https://github.com/o/r/issues/501\n');
+  const filed = t.state().issues[501];
+  assert.equal(filed.title, 'x');
+  assert.deepEqual(filed.labels, ['parked', 'found-by-agent', 'area:web']);
+  assert.equal(filed.body, 'y\n\n[found by agent]');
+  assert.deepEqual(causedBy(filed.body), [], 'no Caused by line without the flag');
+
+  r = t.run('finding', 'regressed', '--area', 'web', '--body', 'z', '--caused-by', '12');
+  assert.equal(r.code, 0, r.out);
+  const caused = t.state().issues[502];
+  assert.equal(caused.body, 'z\n\nCaused by: #12\n\n[found by agent]');
+  assert.deepEqual(causedBy(caused.body), [12], 'melon escapes reads the line');
+});
+
+test('finding --body-file puts the file in the body; an unreadable file files nothing (#92)', () => {
+  const t = setup();
+  const file = join(dirname(t.work), 'finding.md');
+  writeFileSync(file, 'From a file.\nSecond line.\n');
+  let r = t.run('finding', 'from file', '--area', 'web', '--body-file', file);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(t.state().issues[501].body, 'From a file.\nSecond line.\n\n[found by agent]');
+
+  r = t.run('finding', 'missing', '--area', 'web', '--body-file', join(dirname(t.work), 'nope.md'));
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /^Can't read --body-file: /);
+  assert.equal(created(t).length, 1);
+});
+
+test('finding: usage errors exit 2 before any gh call; a failing gh issue create exits 1 with no URL (#92)', () => {
+  const t = setup();
+  for (const [args, why] of [
+    [['--area', 'web', '--body', 'y'], /^Give the title as one quoted argument\./],
+    [['two', 'words', '--area', 'web'], /^Give the title as one quoted argument\./],
+    [['x', '--body', 'y'], /^--area <a> is required\./],
+    [['x', '--area', 'cli', '--body', 'y'], /^Unknown area "cli": the config's areas are web\./],
+    [['x', '--area', 'web', '--body', 'y', '--body-file', 'f'], /^Give --body or --body-file, not both\./],
+    [['x', '--area', 'web', '--caused-by', 'abc'], /^--caused-by takes a PR number, not "abc"\./],
+    [['x', '--area', 'web', '--body'], /^--body needs a value\./],
+  ]) {
+    const r = t.run('finding', ...args);
+    assert.equal(r.code, 2, `${args.join(' ')}: ${r.out}`);
+    assert.match(r.out, why, args.join(' '));
+    assert.match(r.out, /^melon finding "<title>" --area <a>/m, 'prints the help');
+  }
+  assert.deepEqual(t.calls(), [], 'no gh call');
+
+  // A config with no areas takes any area.
+  const cfgPath = join(t.work, 'melon.config.json');
+  const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
+  writeFileSync(cfgPath, JSON.stringify({ ...cfg, areas: [] }));
+  let r = t.run('finding', 'x', '--area', 'cli', '--body', 'y');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(t.state().issues[501].labels, ['parked', 'found-by-agent', 'area:cli']);
+
+  t.setState((s) => (s.failOn = ['issue create']));
+  r = t.run('finding', 'x', '--area', 'cli', '--body', 'y');
+  assert.equal(r.code, 1, r.out);
+  assert.doesNotMatch(r.out, /https:/);
+});
+
+test('finding: --help prints its help; melon with no command lists it (#92)', () => {
+  const t = setup();
+  let r = t.run('finding', '--help');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^melon finding "<title>" --area <a> \[--body <text> \| --body-file <f>\] \[--caused-by <pr>\]$/m);
+  r = t.run();
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^Commands: .*\bfinding\b/m);
+});
+
+test('launch refuses a parked issue with the triage line, with --check and for a reviewer; unparked, it launches (#92)', () => {
+  const t = launchSetup('`src/b.js`');
+  t.setState((s) => (s.prs[7].state = 'CLOSED'));
+  let r = t.run('finding', 'x', '--area', 'web', '--body', `**Owned paths:** \`src/b.js\`\n**Hotspots it may touch:** none`);
+  assert.equal(r.code, 0, r.out);
+  t.setState((s) => s.issues[501].labels.push('tier:m'));
+  for (const args of [['--role', 'builder'], ['--role', 'builder', '--check'], ['--role', 'reviewer', '--check']]) {
+    r = t.run('launch', '501', ...args);
+    assert.equal(r.code, 1, `${args.join(' ')}: ${r.out}`);
+    assert.equal(r.out, `${TRIAGE(501)}\n`, args.join(' '));
+  }
+  execFileSync(join(FAKE, 'gh'), ['issue', 'edit', '501', '--remove-label', 'parked'], { env: { ...process.env, FAKE_GH_STATE: join(dirname(t.work), 'gh-state.json'), FAKE_GH_LOG: join(dirname(t.work), 'gh-log.jsonl') } });
+  assert.ok(!t.state().issues[501].labels.includes('parked'));
+  r = t.run('launch', '501', '--role', 'builder', '--check');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.out, '');
+  r = t.run('launch', '501', '--role', 'builder');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^Launch builder #501 \(tier:m\)$/m);
+});
+
+test('gate fails a PR that closes a parked issue, naming only that one; merge refuses it (#92)', () => {
+  const t = setup();
+  let r = t.run('gate', '7');
+  assert.match(r.out, /^✓ closes no parked issue$/m);
+
+  t.setState((s) => {
+    s.issues[107].labels.push('parked');
+    s.prs[7].body = s.prs[7].body.replace('Closes #107', 'Closes #107, closes #109');
+  });
+  r = t.run('gate', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes(`✗ closes no parked issue — ${TRIAGE(107)}\n`), r.out);
+  assert.doesNotMatch(r.out, /#109 is parked/);
+
+  r = t.run('merge', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes(`✗ closes no parked issue — ${TRIAGE(107)}`), r.out);
+  assert.equal(t.state().prs[7].state, 'OPEN');
+
+  // A parked PR still fails as before.
+  t.setState((s) => s.prs[7].labels.push('parked'));
+  r = t.run('gate', '7');
+  assert.match(r.out, /^✗ not parked — remove `parked` first$/m);
+});
+
+test('gate: a closed issue whose labels cannot be read is UNCHECKED, never a pass (#92)', () => {
+  const t = setup();
+  t.setState((s) => (s.failOn = ['issue view 107 --json labels']));
+  const r = t.run('gate', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^✗ closes no parked issue — UNCHECKED #107: .*error connecting to api\.github\.com \(fake: issue view 107 --json labels\)$/m);
+});
+
+test('status: parked issues are in no list; one line counts them, also in --short (#92)', () => {
+  const t = setup();
+  t.setState((s) => {
+    s.prs[7].state = 'CLOSED';
+    s.prs[9].state = 'CLOSED';
+    s.issues[107].body = '';
+    s.issues[109].labels.push('parked'); // ready, dependencies closed, tiered
+    s.issues[20].labels.push('parked'); // untiered
+    s.issues[111] = { ...s.issues[107], number: 111, title: 'Issue 111', body: 'Depends on: #109' };
+  });
+  let r = t.run('status', '--no-slots');
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /^- #109 /m);
+  assert.doesNotMatch(r.out, /^- #20 /m);
+  assert.match(r.out, /^- #22 /m, 'an unparked untiered finding still shows');
+  assert.match(r.out, /^- #111 Issue 111 \[tier:s\] · waits on #109$/m, 'a parked issue is still an open dependency');
+  assert.match(r.out, /^## Parked \(2\): triage with gh issue list --label parked; start one only if it's MVP-path work or a bug on a live user path, or the owner asked$/m);
+
+  r = t.run('status', '--short');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /## Next ready \(1 of 1, direction order\)\n- #107 Issue 107 \[tier:s\]\n\n## Parked \(2\): triage with /);
+
+  t.setState((s) => {
+    s.issues[109].labels = ['tier:m', 'status:ready'];
+    s.issues[20].labels = ['found-by-agent', 'area:web'];
+  });
+  for (const args of [['status', '--no-slots'], ['status', '--short']]) {
+    r = t.run(...args);
+    assert.doesNotMatch(r.out, /Parked/, args.join(' '));
+  }
+});
+
+test('labels: parked reads as the intake state (#92)', () => {
+  const t = setup();
+  t.run('labels', '--apply');
+  assert.ok(t.calls().includes('label create parked --color bfdadc --description Not started until triaged (agent findings, side work); tooling skips it'), t.calls().join('\n'));
 });
