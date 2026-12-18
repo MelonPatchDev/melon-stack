@@ -57,7 +57,7 @@ Follow the generated skill once, end to end: launch, doctor, drive one mapped fe
 4. **Triage.**
    - The map describes the app wrongly: **drift**, fix the map.
    - The app works but the harness can't drive it: **harness gap**, fix the harness and drive it again.
-   - The app is broken: **product bug**. Open a `found-by-agent` issue, with `Caused by: #<pr>` if `git log` shows which merge did it. Never paper over it in the map.
+   - The app is broken: **product bug**. File it with `melon finding "<title>" --area <x> --body "<what fails, and how to drive it>"`, adding `--caused-by <pr>` if `git log` shows which merge did it. Never paper over it in the map.
 5. **Ship or stop.** Edit only the verify skill's own directory. Proven corrections go in one `tier:s` PR, with `Verified at` moved to the head you drove. If nothing needs changing, open no PR.
 
 **Reply:** clean, changed (the PR) or blocked (exactly what blocked it); features driven; drift fixed; product bugs filed.

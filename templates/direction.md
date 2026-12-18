@@ -6,6 +6,11 @@ The orchestrator keeps it current, and the owner edits it freely. `melon status`
 ## Now: <milestone name>
 **For:** <persona> · **Outcome:** <what they can do at the end that they can't now>
 
+## MVP
+<!-- What "done" means for this repo's current milestone: a feature set and the exit test that says it's met. Never a duration or a date. When the exit test passes, or every MVP item is blocked, the repo goes idle (orchestrate playbook §1). -->
+- **Features:** <feature> · <feature> · …
+- **Exit test:** <a check anyone can run or observe that passes only when the features work for the persona>
+
 ## Why this order
 1. #<work item>: <why it comes first; what it unlocks>
 2. …

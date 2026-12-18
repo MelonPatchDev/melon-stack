@@ -17,23 +17,25 @@
    - the change would add something to the system the brief didn't name: a new place for state, a new contract, a new data path, an extension point, a product-specific special case, or a pattern the design intent doesn't have;
    - you need to change anything outside your owned paths.
 
-   Problems you find elsewhere become issues labelled `found-by-agent tier:s area:<x>`, one paragraph each; don't fix them. If `git log`/`git blame` shows a merged PR introduced the problem, add a line `Caused by: #<pr>`.
+   Problems you find elsewhere: file each with `melon finding "<title>" --area <x> --body "<one paragraph>"`, adding `--caused-by <pr>` when `git log`/`git blame` shows a merged PR introduced it; don't fix them. A finding lands `parked`, and the orchestrator decides whether it starts.
 6. **Build milestone by milestone.**
    - Tests first: the agreed plan's (H), the acceptance criteria's (M), or the one that proves the fix (S). Docs, copy and config-value changes need no new test: say so in one line under Acceptance criteria.
-   - **Between milestones, run only the tests you're working on.** The full suite runs once, at hand-back.
+   - **Between milestones, run only the tests you're working on.** You never run the full suite locally for M/H: CI runs it (step 8).
    - **Evidence is tests, not screenshots or videos.**
    - **At each milestone commit, check your context.** The commit hook runs `melon context` and speaks only when you're over `context.limit` or it couldn't check; without hooks, run `melon context <issue>` yourself. Over the limit (exit 1): this milestone is your stopping point, whatever the brief's size: don't start the next one. Write the hand-off by following **Pause** in `pickup-and-pause.md` (wip commit, push, the State block a stranger can continue from, `Data:`), and end your turn with ≤5 lines. **Medium or large briefs hand back after each milestone anyway.** The orchestrator resumes you or hands the next milestone to a fresh builder.
-   - **Your own jobs** (a benchmark, a long test run) run in the foreground when they fit in ~10 minutes. A longer one runs in the background: end your turn once with `RUNNING <job> #<n>`, and say nothing else until it finishes.
-7. **Read your own diff against the issue** before any full check: every acceptance criterion, the stop point, the Decisions, no debug code, no `TODO` without an issue number.
+   - **Your own jobs** (a benchmark, a data run) run in the foreground when they fit in ~10 minutes. A longer one runs in the background: end your turn once with `RUNNING <job> #<n>`, and say nothing else until it finishes. A long test or check run is never one of them: push, and CI runs it.
+7. **Read your own diff against the issue** before the hand-back checks: every acceptance criterion, the stop point, the Decisions, no debug code, no `TODO` without an issue number.
    - **Graduate each decision** this work implements (the brief's "Decisions this settles", and any decision-log entry you acted on) into the codebase: a test that fails if it's reversed, a type, a lint or gate rule, a ground rule, or a line in a reference doc. Add `D<n> → <where>` to the PR's Decisions, naming a test as `path › "test name"` when there is one (it survives later edits; `path:line` also works). `melon gate` fails if an open entry for your issue has no line, or if the file, line or test name doesn't exist.
    - Don't write decision logs, ADRs, specs or summaries into the repo.
 8. **Hand back.**
    - **M: cover the test plan.** Read the `TEST PLAN` on the issue and give each `T<n>` a test. Where you read the issue differently, post one comment on the issue starting `PLAN DIFFERS`, a line per case with its reason, instead of a test; the reviewer and the orchestrator take it from there. No plan posted yet: end your turn with `WAITING ON PLAN #<n>`.
    - Merge the latest `main` in (never rebase a pushed branch, never force-push).
-   - Run `melon check --full`; for S, `melon check --full --record <pr>` on the committed head, which runs and records in one pass. Don't pipe it: its last line is the result. `INCOMPLETE` means a check couldn't run here; that's not a pass, and the record says so (merge runs CI for it). If it still fails after one fix, stop and say what fails and why in State.
+   - **M/H:** run `melon check --affected` on the committed head, then push. CI on the PR (`melon merge` starts it if nothing has) is the full check and the evidence; don't run `--full` locally. Checks it prints as "left to CI" are CI's, not passes.
+   - **S:** run `melon check --record <pr>` on the committed head, which runs the checks for the changed paths and records them in one pass (`--affected --record` is refused).
+   - Don't pipe either: its last line is the result. `INCOMPLETE` means a check couldn't run here; that's not a pass, and the record says so (merge runs CI for it). If it still fails after one fix, stop and say what fails and why in State.
    - Fill in Impact (the change questions, a line each: Idea and System for S, none for a docs-only S change, all of them for M/H) and Acceptance criteria, each with how it was checked. They record decisions already made at your checkpoints; nothing in them should be news. Set State to "ready for gate".
    - Run `melon gate <pr>`. The only failures left should be the reviewer's verdict or CI.
    - Final message: ≤10 lines, with the commands you ran, their results, checkpoint items and anything unconfirmed. Don't merge or mark the PR ready.
-9. **Fix rounds** (M: one, H: up to two). Fix what was proven, each fix with a test that fails without it, and answer the rest on the PR. Re-run only the checks the change touches, but run `--full` if merging `main` brought conflicts in shared code. Update State.
+9. **Fix rounds** (M: one, H: up to two). Fix what was proven, each fix with a test that fails without it, and answer the rest on the PR. Re-run `melon check --affected` (S: `melon check --record <pr>` again) and let CI run the rest, also when merging `main` brought conflicts in shared code. Update State.
 
 **A fix to shared tooling that's also landing from another PR:** copy it byte for byte, or wait for it.

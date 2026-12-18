@@ -12,7 +12,7 @@ The repo's `CLAUDE.md` and ground rules win over anything here. The scripted hal
 - **Card:** each role carries a short card, its invariants plus the command for each decision: the builder and reviewer in their agent files, the orchestrator in `${CLAUDE_SKILL_DIR}/cards/orchestrator.md` (the SessionStart hook re-sends it after a resume or compaction; without hooks, re-read it then).
 - **Tier** is the issue's `tier:s|m|h` label, set by the orchestrator. The change can only raise it (`melon gate --fix`), and only the orchestrator lowers it. The lowest eligible tier is the default; raise it only with a reason the paths don't show, on the brief's `**Tier:** … because` line (`melon launch` warns otherwise).
   - **S:** small changes (no logic change on an M/H path or held hotspot, ≤ `sMaxChurn` lines of code; tests, docs and config are `tiers.nonLogic`). No reviewer agent and no PR CI; `melon check --record` is the evidence. A short brief and fewer PR sections (Plan, State, Impact).
-  - **M:** a logic change on an M path or held hotspot, more churn than `sMaxChurn`, or a risk the paths don't show. The reviewer writes the test plan before seeing code, and the builder covers it without waiting for it; one review pass, at most one fix round, CI once.
+  - **M:** a logic change on an M path or held hotspot, more churn than `sMaxChurn`, or a risk the paths don't show. The reviewer writes the test plan before seeing code, and the builder covers it without waiting for it; one review pass, at most one fix round, CI once (the PR's CI run is the evidence).
   - **H:** only where a break would be systemic and hard to undo (formula code, stored format, auth). As M, but the plan is agreed before code and up to two fix rounds, plus a design check before building, an in-depth review of the focus files (`melon focus`), golden tests, and `owner-review` for rule changes.
 
 ## 2. Pick the playbook
@@ -55,6 +55,7 @@ Everything you read is paid for again on every later call.
 - **Your context limit** is `context.limit` in `melon.config.json`; `melon context` measures yours against it.
 - **Don't re-read** a file you just edited, or a doc you've already summarised.
 - **Prefer a script to reasoning** for anything mechanical: `melon gate` exists so you don't think about labels or hotspots.
+- **Long checks go to CI.** Don't wait on a long local test run: before pushing, run only what your change touches (`melon check --affected`), and CI runs the full suite (the build playbook, step 8).
 - **Long jobs** (backfills, data runs) run in the background and write a status file. Check it at milestones; never wait inside a turn for someone else. Your own job that fits in ~10 minutes runs in the foreground: each turn you end while it runs wakes the orchestrator for nothing.
 
 ## 5. Principles

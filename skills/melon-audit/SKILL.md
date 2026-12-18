@@ -16,7 +16,7 @@ description: Whole-repo audit on a budget - a script flags suspect files, one mo
    - `privacy`: confirm every API route is behind the auth guard. Read the router and its guard, not every handler.
    - `state-machines`: for each confirmed machine, list the states and transitions, and say whether an impossible combination can be reached.
 5. **Output:**
-   - Each finding becomes an issue labelled `found-by-agent tier:s area:<x>` (`tier:m` if it needs a contract or a hotspot), one paragraph each.
+   - File each finding with `melon finding "<title>" --area <x> --body "<one paragraph>"`; say in the paragraph when the fix needs a contract or a hotspot, so triage can tier it. It lands `parked` until the orchestrator triages it.
    - A **ground-rule break** (anything `CLAUDE.md`'s ground rules forbid, and always privacy, secrets and auth) is flagged to the orchestrator as "fix before the next feature merge".
    - Post **one** comment on the **direction** record: the audits run, flags vs findings, the issue links, and any finding that should become a lint (then run `melon-correct` on it).
    - Keep the comment to ≤15 lines.
