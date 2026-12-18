@@ -1,0 +1,25 @@
+# The full check, and the evidence for M and H PRs (melon.config.json ci.requiredFor).
+# ready_for_review: melon merge restarts CI on a ready PR by marking it draft and ready again.
+# workflow_dispatch: melon merge dispatches batch CI on main after S merges.
+name: CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
