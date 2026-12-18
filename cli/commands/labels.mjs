@@ -14,7 +14,7 @@ export function labelSet(config) {
     ['status:ready', 'c5def5', 'Brief written; can start'],
     ['status:building', '1d76db', 'A builder is on it'],
     ['status:blocked', '5319e7', 'Waiting on another issue or an outside source'],
-    ['parked', 'bfdadc', 'Experimental or side work; tooling and the orchestrator skip it'],
+    ['parked', 'bfdadc', 'Not started until triaged (agent findings, side work); tooling skips it'],
     ['needs-owner', 'd93f0b', 'Waits for an owner-only action'],
     ['owner-review', 'f9d0c4', 'Merged, but the owner should review the decision later'],
     ['found-by-agent', 'ededed', 'Found outside an agent lane'],

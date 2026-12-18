@@ -14,15 +14,18 @@ export const help = `melon status [--no-slots]
   An item whose brief's "Owned paths:" fall under a higher tier than its label is flagged WARN.
   Ready items are listed in the order the direction record first mentions them; ready items it
   doesn't mention yet are listed apart, for the orchestrator to place.
-  Record issues (decision log, owner list, direction, daily log) are left out.
+  Record issues (decision log, owner list, direction, daily log) are left out. Parked issues
+  (agent findings and side work, not started until triaged) are in no list: one line counts them.
   --no-slots  skip the per-PR file reads (faster; no hotspot/migration tags)
   --short     the board in brief (the session-start hook prints it): open PRs one line each,
-              building items with no PR, and the next 3 ready; each list capped`;
+              building items with no PR, the next 3 ready and the parked count; each list capped`;
 
 const rank = (t) => TIERS.indexOf(t);
 const days = (iso) => (Date.now() - Date.parse(iso)) / 86_400_000;
 const tierOf = (labels) => tierFromLabels(labels).tier ?? '?';
 const refs = (ns) => ns.map((n) => `#${n}`).join(' ');
+const parkedLine = (n) =>
+  `## Parked (${n}): triage with gh issue list --label parked; start one only if it's MVP-path work or a bug on a live user path, or the owner asked`;
 
 /** A glob's literal part: everything before its first wildcard. */
 const literal = (glob) => glob.split(/[*?{]/)[0];
@@ -131,7 +134,10 @@ export function main(args, config) {
   const prs = listOpenPrs();
   const skip = new Set([...recordLabels(config), ...config.status.untieredLabels]);
   const allIssues = listOpenIssues(undefined, { body: true });
-  const issues = allIssues.filter((i) => !i.labels.some((l) => skip.has(l)));
+  const tracked = allIssues.filter((i) => !i.labels.some((l) => skip.has(l)));
+  // Parked issues still count as open dependencies, but are listed in no group until triaged.
+  const parked = tracked.filter((i) => i.labels.includes('parked'));
+  const issues = tracked.filter((i) => !i.labels.includes('parked'));
   const direction = directionBody(config, allIssues);
   const bodies = new Map(
     ghJson(['pr', 'list', '--state', 'open', '--limit', '100', '--json', 'number,body']).map((p) => [p.number, p.body]),
@@ -160,7 +166,7 @@ export function main(args, config) {
     if (system) out.push(`    system: ${system.length > 140 ? `${system.slice(0, 137)}...` : system}`);
   }
 
-  const { ready, waiting, unlocks } = readiness(issues);
+  const { ready, waiting, unlocks } = readiness(tracked);
   const line = (i, extra = '') => {
     const area = i.labels.find((l) => l.startsWith('area:'));
     const opens = unlocks.get(i.number);
@@ -168,7 +174,7 @@ export function main(args, config) {
     return `- #${i.number} ${i.title} [tier:${tierOf(i.labels)}${area ? `, ${area}` : ''}]${extra}${opens?.length ? ` · unlocks ${refs(opens)}` : ''}${warn ? ` · WARN ${warn}` : ''}`;
   };
   const isReadyLabel = (i) => i.labels.includes('status:ready') && !inPr.has(i.number);
-  const readyNow = ready.filter(isReadyLabel);
+  const readyNow = ready.filter((i) => isReadyLabel(i) && !i.labels.includes('parked'));
   const order = direction === null ? null : directionOrder(direction);
   const readyGroups = order
     ? [
@@ -187,6 +193,7 @@ export function main(args, config) {
       '',
       `## Next ready (${Math.min(3, ready.length)} of ${ready.length}${order ? ', direction order' : ', no direction record'})`,
       ...(ready.length ? ready.slice(0, 3) : ['none']),
+      ...(parked.length ? ['', parkedLine(parked.length)] : []),
       '',
       'Full board: melon status',
     ];
@@ -198,7 +205,7 @@ export function main(args, config) {
   out.forEach((l) => console.log(l));
   const groups = [
     ...readyGroups,
-    ['Waiting on dependencies', waiting.filter(({ issue }) => !inPr.has(issue.number)).map(({ issue, on }) => line(issue, ` · waits on ${refs(on)}`))],
+    ['Waiting on dependencies', waiting.filter(({ issue }) => !inPr.has(issue.number) && !issue.labels.includes('parked')).map(({ issue, on }) => line(issue, ` · waits on ${refs(on)}`))],
     ['Building (no PR yet)', building],
     ['Blocked', issues.filter((i) => i.labels.includes('status:blocked')).map((i) => line(i))],
     ['Needs owner', issues.filter((i) => i.labels.includes('needs-owner')).map((i) => line(i))],
@@ -210,5 +217,6 @@ export function main(args, config) {
     rows.slice(0, 25).forEach((r) => console.log(r));
     if (rows.length > 25) console.log(`- … ${rows.length - 25} more`);
   }
+  if (parked.length) console.log(`\n${parkedLine(parked.length)}`);
   return 0;
 }

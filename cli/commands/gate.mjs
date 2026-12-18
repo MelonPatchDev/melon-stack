@@ -1,6 +1,6 @@
 // melon gate: every mechanical merge condition, checked by script so no agent reasons about it.
 import { matchesAny } from '../lib/glob.mjs';
-import { getIssueComments, getPr, getPrFiles, listOpenPrs } from '../lib/github.mjs';
+import { getIssue, getIssueComments, getPr, getPrFiles, listOpenPrs } from '../lib/github.mjs';
 import {
   addsMigration,
   closedIssues,
@@ -21,6 +21,7 @@ import {
 import { graduations, graduationTarget } from '../lib/records.mjs';
 import { gh, tryRun } from '../lib/sh.mjs';
 import { vendoredCopies } from '../lib/vendored.mjs';
+import { triageLine } from './finding.mjs';
 import { readDecisionLog } from './records.mjs';
 
 export const help = `melon gate <pr> [--fix] [--json]
@@ -30,9 +31,9 @@ export const help = `melon gate <pr> [--fix] [--json]
     tiers.sMaxChurn. tiers.nonLogic files (tests, docs, config) don't raise a glob floor or a
     hotspot, but an exact h/m path keeps its floor for any file; files in a vendored CLI copy that
     match its melon-manifest.json at the head don't count as churn), needs-owner/parked (and owner-review when
-    gate.ownerReviewBlocks is on), Closes #n, required PR sections (pr.requiredSectionsByTier for
-    the tier, else pr.requiredSections), the change questions for the tier, TODOs without an issue
-    number, decisions graduated (every open decision-log entry for a closed issue has a
+    gate.ownerReviewBlocks is on), Closes #n and no closed issue still parked (not triaged), required
+    PR sections (pr.requiredSectionsByTier for the tier, else pr.requiredSections), the change
+    questions for the tier, TODOs without an issue number, decisions graduated (every open decision-log entry for a closed issue has a
     "D<n> → <where>" line, and the file it names exists at the head, with the line or the test
     named after "›"), hotspot clashes and the migration slot against other open PRs, a clean
     merge with main, and evidence for its tier:
@@ -137,6 +138,16 @@ export function evaluate(number, config, { fix = false } = {}) {
   add(isOpen, 'open', isOpen ? '' : pr.state);
   add(!needsOwner, 'no needs-owner label', needsOwner ? 'waits for an owner-only action' : '');
   add(!parked, 'not parked', parked ? 'remove `parked` first' : '');
+  // An issue it closes that's still parked was never triaged (an agent's finding, or side work).
+  const issues = closedIssues(pr.body);
+  const untriaged = issues.flatMap((i) => {
+    try {
+      return getIssue(i, 'labels').labels.includes('parked') ? [triageLine(i)] : [];
+    } catch (err) {
+      return [`UNCHECKED #${i}: ${String(err.message).trim().split('\n')[0]}`];
+    }
+  });
+  add(untriaged.length === 0, 'closes no parked issue', untriaged.join('; '));
   if (config.gate?.ownerReviewBlocks) {
     const review = pr.labels.includes('owner-review');
     add(!review, 'no owner-review label', review ? 'gate.ownerReviewBlocks: the owner removes the label after deciding' : '');
@@ -179,7 +190,6 @@ export function evaluate(number, config, { fix = false } = {}) {
   }
 
   // PR body.
-  const issues = closedIssues(pr.body);
   add(issues.length > 0, 'closes an issue', issues.length ? issues.map((i) => `#${i}`).join(', ') : 'add "Closes #<n>"');
   const missing = missingSections(pr.body, config.pr.requiredSectionsByTier?.[tier] ?? config.pr.requiredSections);
   add(missing.length === 0, 'PR sections', missing.length ? `missing: ${missing.join(', ')}` : '');

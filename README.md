@@ -122,12 +122,13 @@ Companions we recommend but don't bundle: Anthropic's [`frontend-design`](https:
 | `melon ledger <pr>` · `--since <date>` | what the PR really cost, by role, from the session transcripts, counting a session only for its calls on the PR's branch · over a period, work vs. overhead (design and the orchestrator's own sessions, split), per merged PR |
 | `melon context <issue>` · `--transcript <file>` | how full the latest agent on the issue (or that one transcript) is right now; exit 1 over `context.limit`, so a builder hands back at that milestone; `--quiet` says nothing under it |
 | `melon escapes [--since <date>] [--settle <days>] [--cost]` | per tier, how many settled merged PRs later needed a fix (`Caused by: #<pr>`), with median cost beside it |
-| `melon launch <issue> --role builder\|reviewer [--check]` | the setup block for one agent (branch, base sha, scratch, agent name and type, owned paths, what's in flight); exit 1 with the fix when the tier label is below the Owned paths' floor or a needed hotspot is held, `UNCHECKED` when a read fails; `--check` is silent on pass |
-| `melon status [--short]` | the live board: in flight, ready (dependencies closed) in the direction record's order, ready work not placed yet, what each item unlocks, hotspots; `--short`: open PRs, building items and the next 3 ready |
+| `melon launch <issue> --role builder\|reviewer [--check]` | the setup block for one agent (branch, base sha, scratch, agent name and type, owned paths, what's in flight); exit 1 with the fix when the issue is parked, the tier label is below the Owned paths' floor or a needed hotspot is held, `UNCHECKED` when a read fails; `--check` is silent on pass |
+| `melon status [--short]` | the live board: in flight, ready (dependencies closed) in the direction record's order, ready work not placed yet, what each item unlocks, hotspots, a count of parked issues; `--short`: open PRs, building items and the next 3 ready |
 | `melon decision add --for <#n> --text "…"` | adds an open decision to the log with the next free `D<n>`; safe with several writers |
 | `melon direction place <#n> --why "…" [--after <#m>]` | puts a work item in the direction record's order; safe with several writers |
 | `melon records [--check]` | where each record lives in this repo (decision log, owner list, direction, …) |
 | `melon batch [--create]` | groups small bugs by area into one maintenance issue |
+| `melon finding "<title>" --area <a> [--body <text> \| --body-file <f>] [--caused-by <pr>]` | files what an agent found outside its lane as an issue labelled `parked` and `found-by-agent`; `melon launch` and `melon gate` refuse a parked issue until it's triaged |
 | `melon audit <name>` | flags files for an audit: `state-machines`, `style-drift`, `react-composition`, `privacy`, `docs-drift` |
 | `melon labels [--apply]` · `melon init` | create missing labels · vendor the CLI |
 
