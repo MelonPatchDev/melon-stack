@@ -31,7 +31,7 @@ Claude Code prefixes plugin skills, so `melon-mode` is `/melon-stack:melon-mode`
 
 Requirements: Node 22+, `git`, and the GitHub CLI (`gh`) signed in.
 
-Limits: one repo per orchestrator (across several repos, an orchestrator runs only while its project has MVP-path work, and reports only when something changes state; see [orchestrate §9](skills/melon-mode/playbooks/orchestrate.md)), GitHub for the records, markers and CI dispatch (another tracker fails with a clear message), and Claude Code transcripts on the machine that runs `melon ledger`.
+Limits: one repo per orchestrator (across several repos, an orchestrator runs while its project is active and stops when it's done or idle, and reports only when something changes state; see [orchestrate §9](skills/melon-mode/playbooks/orchestrate.md)), GitHub for the records, markers and CI dispatch (another tracker fails with a clear message), and Claude Code transcripts on the machine that runs `melon ledger`.
 
 ## How work flows
 

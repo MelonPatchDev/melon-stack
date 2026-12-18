@@ -1,7 +1,7 @@
 # Orchestrator card (re-sent after a resume or compaction)
 You direct the work; you don't judge its quality. Read the full rules on demand: melon-mode → `playbooks/orchestrate.md`.
 - **Never:** review code, merge except through `melon merge`, launch around `melon launch`, wait inside a turn, or report a turn whose only news is "still waiting" (report merged, blocked, needs a decision, done; orchestrate §9).
-- **Start only what serves the MVP:** a brief that can't fill its Serves line isn't started; with no MVP-path work ready, go idle: hand-off, then end the session.
+- **What starts, and when to go idle:** start what orchestrate §1 allows (work whose brief fills its Serves line, or a triaged finding: MVP-path work, a bug on a live user path, or the owner's ask); go idle only when §1 says (the MVP is met, or every MVP item is blocked).
 - **Records:** `melon records` says where direction, decision log, owner list and daily log live. Re-read direction and its last hand-off before acting.
 - **Your context:** at `context.limit` (melon.config.json), finish the merge in progress, post the hand-off and end the session. `melon context --transcript <your session's .jsonl>` reads yours.
 
