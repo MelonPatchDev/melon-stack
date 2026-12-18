@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { matchesAny } from '../lib/glob.mjs';
 import { getPrFiles, listOpenIssues, listOpenPrs } from '../lib/github.mjs';
 import { directionOrder, readiness, record, recordLabels } from '../lib/records.mjs';
-import { addsMigration, closedIssues, hotspotsHeld, labelLine, TIERS, tierFromLabels } from '../lib/rules.mjs';
+import { addsMigration, closedIssues, floorGlobs, hotspotsHeld, labelLine, nonLogicGlob, TIERS, tierFromLabels } from '../lib/rules.mjs';
 import { ghJson } from '../lib/sh.mjs';
 
 export const help = `melon status [--no-slots]
@@ -27,31 +27,85 @@ const refs = (ns) => ns.map((n) => `#${n}`).join(' ');
 /** A glob's literal part: everything before its first wildcard. */
 const literal = (glob) => glob.split(/[*?{]/)[0];
 
-/**
- * The tier an issue's `**Owned paths:**` line asks for, when it's above the tier label; null otherwise.
- * Owned paths are globs, so overlap is approximate: an owned path counts when it (or its literal part)
- * matches an `h`/`m` glob, or when an `h`/`m` glob's literal part matches it. `hEdits` is left out:
- * a brief can't say whether a path is appended to or edited.
- */
-export function tierWarning(body, labels, tiers) {
-  const label = tierFromLabels(labels).tier;
+/** The words on a brief line: backticked items when there are any, else the first word of each comma item. */
+export function lineItems(line) {
+  const quoted = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim());
+  return quoted.length ? quoted : line.split(',').map((p) => p.trim().split(/\s/)[0]).filter(Boolean);
+}
+
+/** The paths on a brief's `**Owned paths:**` line, or null when it has none. */
+function ownedPaths(body) {
   const owned = labelLine(body, 'Owned paths');
-  if (!label || !owned) return null;
-  const quoted = [...owned.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim());
-  const paths = quoted.length ? quoted : owned.split(',').map((p) => p.trim().split(/\s/)[0]).filter(Boolean);
+  return owned ? lineItems(owned) : null;
+}
+
+/**
+ * Owned paths are globs, so overlap is approximate: an owned path overlaps a glob when it (or its
+ * literal part) matches the glob, or when the glob's literal part matches it. Returns why, or null.
+ */
+function overlap(path, glob) {
+  if (matchesAny(path, [glob])) return path;
+  if (matchesAny(literal(path), [glob])) return `${path} under ${glob}`;
+  if (matchesAny(literal(glob), [path])) return `${path} overlaps ${glob}`;
+  return null;
+}
+
+/** An owned path is logic unless it, or its literal part, matches a `tiers.nonLogic` glob. */
+const ownedLogic = (path, tiers) => nonLogicGlob(path, tiers) === null && (!literal(path) || nonLogicGlob(literal(path), tiers) === null);
+
+/**
+ * The floor an issue's Owned paths need, by requiredTier's rule: a logic path on an `h`/`m` glob,
+ * or any path on an exact `h`/`m` entry. `hEdits` is left out: a brief can't say whether a path is
+ * appended to or edited. Returns { tier, why } (tier 's', why null when no floor applies), or null
+ * when there is no Owned paths line.
+ */
+export function ownedFloor(body, tiers) {
+  const paths = ownedPaths(body);
+  if (!paths) return null;
   for (const tier of ['h', 'm']) {
-    if (rank(tier) <= rank(label)) break;
     for (const path of paths) {
-      for (const glob of tiers[tier] ?? []) {
-        let why = null;
-        if (matchesAny(path, [glob])) why = path;
-        else if (matchesAny(literal(path), [glob])) why = `${path} under ${glob}`;
-        else if (matchesAny(literal(glob), [path])) why = `${path} overlaps ${glob}`;
-        if (why) return `label says ${label}, paths say ${tier} (${why})`;
+      for (const glob of floorGlobs(tiers[tier], ownedLogic(path, tiers))) {
+        const why = overlap(path, glob);
+        if (why) return { tier, why };
       }
     }
   }
-  return null;
+  return { tier: 's', why: null };
+}
+
+/**
+ * The tier an issue's `**Owned paths:**` line asks for, when it's above the tier label; null otherwise.
+ * Non-logic owned paths (tests, docs, config) don't count toward a glob floor (see ownedFloor).
+ */
+export function tierWarning(body, labels, tiers) {
+  const label = tierFromLabels(labels).tier;
+  const floor = ownedFloor(body, tiers);
+  if (!label || !floor || rank(floor.tier) <= rank(label)) return null;
+  return `label says ${label}, paths say ${floor.tier} (${floor.why})`;
+}
+
+/**
+ * The lowest tier a brief is eligible for, before any code: the Owned-paths floor; M when a logic
+ * owned path overlaps a hotspot, or the "Hotspots it may touch" line names one; M unless
+ * `**Expected size:**` is small (churn can't be ruled out). Returns { tier, reasons }, reasons
+ * naming what raised it above S; null when there is no Owned paths line.
+ */
+export function eligibleTier(body, tiers, hotspots = []) {
+  const floor = ownedFloor(body, tiers);
+  if (!floor) return null;
+  const reasons = floor.why ? [`paths say ${floor.tier} (${floor.why})`] : [];
+  const paths = ownedPaths(body).filter((p) => ownedLogic(p, tiers));
+  const hotLine = labelLine(body, 'Hotspots it may touch') ?? '';
+  const named = /^none\b/i.test(hotLine) ? [] : lineItems(hotLine);
+  for (const h of hotspots) {
+    const why = paths.flatMap((p) => h.paths.map((g) => overlap(p, g))).find(Boolean);
+    if (why) reasons.push(`hotspot ${h.name} (${why})`);
+    else if (named.includes(h.name)) reasons.push(`names hotspot ${h.name}`);
+  }
+  const size = labelLine(body, 'Expected size') ?? '';
+  if (!/^small\b/i.test(size)) reasons.push(size ? `Expected size: ${size.split(/[\s;,.]/)[0]}` : 'no Expected size');
+  const tier = floor.tier === 'h' ? 'h' : reasons.length ? 'm' : 's';
+  return { tier, reasons };
 }
 
 /** The direction record's body, or null when it can't be read (so no order is applied). */

@@ -1,5 +1,5 @@
 {
-  "$comment": "melon-stack builds itself with melon-stack. Field reference: docs/config.md. CI (.github/workflows/ci.yml, npm test) is the evidence for M and H PRs; S PRs use `melon check --record`, and main gets batch CI after S merges (default ci.batchAfterSMerges).",
+  "$comment": "melon-stack builds itself with melon-stack. Field reference: docs/config.md. CI (.github/workflows/ci.yml, npm test) is the evidence for M and H PRs; S PRs use `melon check --record`, and main gets batch CI after S merges (default ci.batchAfterSMerges). tiers.nonLogic drops the default `**/*.md`: here the prose under skills/, agents/ and templates/ is the product's behaviour, so it stays logic; only docs/** and root-level *.md are non-logic prose.",
   "mainBranch": "main",
   "timeZone": "UTC",
   "checks": [
@@ -18,6 +18,11 @@
       "templates/**",
       "melon.config.json",
       "package.json"
+    ],
+    "nonLogic": [
+      "**/test/**", "**/tests/**", "**/__tests__/**", "**/*.test.*", "**/*.spec.*",
+      "docs/**", "*.md",
+      "**/*.json", "**/*.yml", "**/*.yaml", "**/*.toml"
     ]
   },
   "hotspots": [

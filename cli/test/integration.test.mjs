@@ -1474,7 +1474,7 @@ test('audit: a scan that reads files reports its count and exits 0', () => {
 });
 
 // #69: melon launch. Issue 60 is the one launched; PR 7 modifies src/a.js, the `core-api` hotspot.
-function launchSetup(owned = '`src/b.js`, `lib/**`', { labels = ['tier:m', 'status:ready'], hotspotsLine = 'none' } = {}) {
+function launchSetup(owned = '`src/b.js`, `lib/**`', { labels = ['tier:m', 'status:ready'], hotspotsLine = 'none', tierLine = null, size = null, m = null } = {}) {
   const t = setup();
   const cfgPath = join(t.work, 'melon.config.json');
   const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
@@ -1482,9 +1482,11 @@ function launchSetup(owned = '`src/b.js`, `lib/**`', { labels = ['tier:m', 'stat
     { name: 'core-api', paths: ['src/a.js'] },
     { name: 'docs-index', paths: ['docs/x.md'] },
   ];
+  if (m) cfg.tiers.m = m;
   writeFileSync(cfgPath, JSON.stringify(cfg)); // not committed: launch reads the working copy
   t.setState((s) => {
-    const body = `## Brief\n**Goal:** g\n${owned === null ? '' : `**Owned paths:** ${owned}\n`}**Hotspots it may touch:** ${hotspotsLine}\n`;
+    const extra = `${tierLine === null ? '' : `**Tier:** ${tierLine}\n`}${size === null ? '' : `**Expected size:** ${size}\n`}`;
+    const body = `## Brief\n**Goal:** g\n${extra}${owned === null ? '' : `**Owned paths:** ${owned}\n`}**Hotspots it may touch:** ${hotspotsLine}\n`;
     s.issues[60] = { number: 60, title: 'Add the export button: CSV only', body, labels, state: 'OPEN', comments: [], updatedAt: new Date().toISOString() };
   });
   return t;
@@ -1712,4 +1714,97 @@ test('launch: usage errors exit 2', () => {
   assert.match(h.out, /Exit 0: launch\. 1: refused or unchecked \(the message holds the fix\)\. 2: usage\./);
   assert.match(t.run('help').out, /\blaunch\b/);
   assert.deepEqual(t.calls(), [], 'usage makes no gh call');
+});
+
+// #79: tier by risk and size, not folder. `lib/**` is a glob M floor here; `src/b.js` stays an exact one.
+const overTier = (o = {}) => launchSetup(o.owned ?? '`lib/test/**`, `lib/README.md`', { labels: [o.label ?? 'tier:m', 'status:building'], tierLine: o.tierLine ?? 'tier:m, because <!-- the path or risk that sets it -->', size: o.size === undefined ? 'small' : o.size, m: ['src/b.js', 'lib/**'], hotspotsLine: o.hotspotsLine ?? 'none' });
+const S_WARNING = 'WARN #60: label says m, eligible tier is s (no logic Owned path on a floor or hotspot, Expected size small), and the brief\'s **Tier:** line gives no reason the paths don\'t show. Lower it: gh issue edit 60 --remove-label tier:m --add-label tier:s, or give the reason after "because".';
+
+test('launch: a label above the eligible tier with no reason opens the block with a warning; the launch goes ahead (#79)', () => {
+  for (const tierLine of ['tier:m, because <!-- the path or risk that sets it -->', 'tier:m', 'tier:m, because it touches `lib/**`', "tier:m, because it's on an M path"]) {
+    const t = overTier({ tierLine });
+    const r = t.run('launch', '60', '--role', 'builder');
+    assert.equal(r.code, 0, r.out);
+    assert.ok(r.out.startsWith(`${S_WARNING}\n\nLaunch builder #60 (tier:m)\n`), `${tierLine}: ${r.out}`);
+    // The rest of the block is what a launch with a reason prints.
+    t.setState((s) => (s.issues[60].body = s.issues[60].body.replace(/\*\*Tier:\*\*.*\n/, '**Tier:** tier:m, because it changes the export format users rely on\n')));
+    const withReason = t.run('launch', '60', '--role', 'builder');
+    assert.equal(withReason.code, 0, withReason.out);
+    assert.equal(r.out, `${S_WARNING}\n\n${withReason.out}`);
+    // --check: exit 0 and silent, as on any pass.
+    t.setState((s) => (s.issues[60].body = s.issues[60].body.replace(/\*\*Tier:\*\*.*\n/, `**Tier:** ${tierLine}\n`)));
+    const check = t.run('launch', '60', '--role', 'builder', '--check');
+    assert.equal(check.code, 0, check.out);
+    assert.equal(check.out, '');
+  }
+  // A reviewer launch gets the same warning.
+  const r = overTier().run('launch', '60', '--role', 'reviewer');
+  assert.equal(r.code, 0, r.out);
+  assert.ok(r.out.startsWith(`${S_WARNING}\n\nLaunch reviewer #60 (tier:m)\n`), r.out);
+});
+
+test('launch: no warning with a reason, or when the eligible tier is not lower (#79)', () => {
+  const quiet = (o, why) => {
+    const t = overTier(o);
+    if (o.open7 === false) t.setState((s) => (s.prs[7].state = 'CLOSED'));
+    const r = t.run('launch', '60', '--role', 'builder');
+    assert.equal(r.code, 0, `${why}: ${r.out}`);
+    assert.doesNotMatch(r.out, /WARN/, why);
+    assert.match(r.out, /^Launch builder #60/, why);
+  };
+  quiet({ tierLine: 'tier:m, because it changes the export format users rely on' }, 'a real reason');
+  for (const size of ['medium', 'large', null]) quiet({ size }, `Expected size ${size}`);
+  quiet({ owned: '`lib/x.js`' }, 'a logic owned path on a glob floor');
+  quiet({ owned: '`src/a.js`', open7: false }, 'a logic owned path in a hotspot');
+  quiet({ hotspotsLine: '`docs-index`' }, 'the Hotspots line names one');
+  quiet({ label: 'tier:s', tierLine: 'tier:s' }, 'label = eligible');
+});
+
+test('launch: tier:h whose eligible tier is M names tier:m in the warning (#79)', () => {
+  const t = overTier({ owned: '`src/b.js`', label: 'tier:h', tierLine: 'tier:h, because `src/b.js`' });
+  const r = t.run('launch', '60', '--role', 'builder');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^WARN #60: label says h, eligible tier is m \(paths say m \(src\/b\.js\)\), and .* Lower it: gh issue edit 60 --remove-label tier:h --add-label tier:m, or give the reason after "because"\.\n\nLaunch builder #60 \(tier:h\)$/m);
+});
+
+test('launch and status: the below-floor check skips non-logic owned paths on a glob floor, not on an exact one (#79)', () => {
+  let t = overTier({ owned: '`lib/test/**`, `lib/docs/guide.md`, `lib/app.config.json`', label: 'tier:s', tierLine: 'tier:s' });
+  let r = t.run('launch', '60', '--role', 'builder', '--check');
+  assert.equal(r.code, 0, r.out);
+  for (const owned of ['`lib/x.js`', '`src/b.js`']) {
+    t = overTier({ owned, label: 'tier:s', tierLine: 'tier:s' });
+    r = t.run('launch', '60', '--role', 'builder', '--check');
+    assert.equal(r.code, 1, `${owned}: ${r.out}`);
+    assert.match(r.out, /^#60: label says s, paths say m \(/m);
+  }
+  // melon status uses the same test.
+  t = overTier({ owned: '`lib/test/**`', label: 'tier:s', tierLine: 'tier:s' });
+  t.setState((s) => {
+    s.issues[61] = { number: 61, title: 'Issue 61', body: '**Owned paths:** `lib/x.js`', labels: ['tier:s', 'status:building'], state: 'OPEN', comments: [], updatedAt: '' };
+  });
+  r = t.run('status', '--no-slots');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^- #60 .*\[tier:s\]$/m);
+  assert.match(r.out, /^- #61 Issue 61 \[tier:s\] · WARN label says s, paths say m \(lib\/x\.js\)$/m);
+});
+
+test('launch: the hold rule is unchanged: an .md hotspot held by another open PR still refuses (#79)', () => {
+  const t = launchSetup('`docs/x.md`');
+  t.setState((s) => (s.files[8] = [{ filename: 'docs/x.md', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-x\n+y' }]));
+  const r = t.run('launch', '60', '--role', 'builder', '--check');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^#8 holds docs-index: merge #8 first/m);
+});
+
+test('gate: a held hotspot raises the tier only when a logic file holds it (#79)', () => {
+  const t = setup();
+  const cfgPath = join(t.work, 'melon.config.json');
+  const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
+  cfg.hotspots = [{ name: 'core-api', paths: ['src/**'] }];
+  writeFileSync(cfgPath, JSON.stringify(cfg));
+  let r = t.run('gate', '7');
+  assert.match(r.out, /✗ tier label — tier:s is below tier:m \(holds hotspot core-api\)/);
+  t.setState((s) => (s.files[7] = [{ filename: 'src/notes.md', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-x\n+y' }]));
+  r = t.run('gate', '7');
+  assert.match(r.out, /✓ tier label — tier:s\n/);
 });

@@ -17,6 +17,12 @@ export const DEFAULTS = {
     m: [],
     sMaxChurn: 400,
     churnIgnore: ['docs/**', '**/*.md', '**/fixtures/**', '**/__fixtures__/**', '**/*.snap', 'pnpm-lock.yaml', 'package-lock.json', 'yarn.lock'],
+    // nonLogic: tests, docs and config. On a glob h/m floor or in a hotspot they don't raise the tier.
+    nonLogic: [
+      '**/test/**', '**/tests/**', '**/__tests__/**', '**/*.test.*', '**/*.spec.*',
+      'docs/**', '**/*.md',
+      '**/*.json', '**/*.yml', '**/*.yaml', '**/*.toml',
+    ],
   },
   hotspots: [],
   migrations: { paths: [] },

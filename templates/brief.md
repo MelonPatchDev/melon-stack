@@ -4,7 +4,7 @@ S tier: Goal, Done check and Owned paths are enough; add other fields only when 
 **Goal:** <!-- one or two sentences: what users get, and for which persona -->
 **Asked for:** <!-- who asked, why, and the urgency they stated; input for the orchestrator's order, not an order. Omit for work the orchestrator planned itself -->
 **Done check:** <!-- something that can pass or fail: the tests, a command and its expected output, a budget -->
-**Tier:** tier:<s|m|h>, because <!-- the path or risk that sets it -->
+**Tier:** tier:<s|m|h>, because <!-- above the lowest eligible tier, the risk the paths don't show; melon launch warns when this only restates paths -->
 **Expected size:** <!-- small | medium | large; medium and large builds hand back at each milestone -->
 **Depends on:** <!-- #n, #m (closed before this can start), or "none" -->
 **Owned paths:** <!-- globs; anything else is a checkpoint -->

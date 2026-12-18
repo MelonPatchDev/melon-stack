@@ -4,27 +4,63 @@ import { matchesAny } from './glob.mjs';
 export const TIERS = ['s', 'm', 'h'];
 const rank = (t) => TIERS.indexOf(t);
 
+const isExact = (glob) => !/[*?{]/.test(glob);
+
 /**
- * The lowest tier a change allows, with the reasons. H is for changes that would break something
- * systemic: a file on the `h` list, or an *edit* (any deleted or changed line) to an `hEdits`
- * file such as a numbered rules doc. M is for an `m` floor path, a held hotspot, or more code churn than
- * `sMaxChurn` (paths in `churnIgnore` such as docs and fixtures don't count). Anything else is S.
- * `files`: [{ path, additions, deletions }].
+ * The `tiers.nonLogic` glob a path matches (a test, doc or config file), or null for logic.
+ * Floors on `h`/`m` and hotspot holds raise the tier only for logic files.
  */
-export function requiredTier(files, tiers, { heldHotspots = [] } = {}) {
+export function nonLogicGlob(path, tiers) {
+  return (tiers.nonLogic ?? []).find((g) => matchesAny(path, [g])) ?? null;
+}
+
+/**
+ * The floor globs that count for a path: all of them for a logic file; for a non-logic file only
+ * the exact entries (no wildcard), since a repo naming one file means that file's risk.
+ */
+export function floorGlobs(globs = [], logic) {
+  return logic ? globs : globs.filter(isExact);
+}
+
+/**
+ * The lowest tier a change allows, with the reasons. Tier by risk and size, not folder:
+ * - H: a logic file on the `h` list, or an *edit* (any deleted or changed line) to an `hEdits` file
+ *   such as a numbered rules doc, logic or not.
+ * - M: a logic file on the `m` list, a hotspot held by a logic file, or more code churn than
+ *   `sMaxChurn` (paths in `churnIgnore` such as docs and fixtures don't count; tests and config do).
+ * - S: anything else. A non-logic file (`tiers.nonLogic`: tests, docs, config) on a glob floor or
+ *   holding a hotspot is named in the S reasons with the glob that exempts it. An exact (no
+ *   wildcard) `h`/`m` entry keeps its floor for any file.
+ * `files`: [{ path, additions, deletions, status }]; `hotspots`: the config's hotspots.
+ */
+export function requiredTier(files, tiers, { hotspots = [] } = {}) {
   const h = [];
   const m = [];
+  const exempt = [];
+  const logicFiles = [];
   for (const f of files) {
-    if (matchesAny(f.path, tiers.h)) h.push(`${f.path} (systemic path)`);
+    const why = nonLogicGlob(f.path, tiers);
+    const logic = why === null;
+    if (logic) logicFiles.push(f);
+    if (matchesAny(f.path, floorGlobs(tiers.h, logic))) h.push(`${f.path} (systemic path)`);
     else if (matchesAny(f.path, tiers.hEdits) && (f.deletions ?? 0) > 0) h.push(`${f.path} (edits existing rules)`);
-    else if (matchesAny(f.path, tiers.m)) m.push(`${f.path} (M path)`);
+    else if (matchesAny(f.path, floorGlobs(tiers.m, logic))) m.push(`${f.path} (M path)`);
+    else if (!logic && matchesAny(f.path, tiers.h)) exempt.push(`${f.path} on an H path (not logic: ${why})`);
+    else if (!logic && matchesAny(f.path, tiers.m)) exempt.push(`${f.path} on an M path (not logic: ${why})`);
   }
   if (h.length) return { tier: 'h', reasons: h };
   const churn = codeChurn(files, tiers.churnIgnore);
   const max = tiers.sMaxChurn ?? Infinity;
   if (churn > max) m.push(`${churn} changed lines of code (S allows ${max})`);
-  if (heldHotspots.length) m.push(`holds hotspot ${heldHotspots.join(', ')}`);
-  return m.length ? { tier: 'm', reasons: m } : { tier: 's', reasons: [`${churn} changed lines of code, no M or H path`] };
+  const held = hotspotsHeld(logicFiles, hotspots);
+  if (held.length) m.push(`holds hotspot ${held.join(', ')}`);
+  if (m.length) return { tier: 'm', reasons: m };
+  for (const f of files) {
+    const why = nonLogicGlob(f.path, tiers);
+    if (why === null) continue;
+    for (const name of hotspotsHeld([f], hotspots)) exempt.push(`${f.path} holds hotspot ${name} (not logic: ${why})`);
+  }
+  return { tier: 's', reasons: [`${churn} changed lines of code, no logic change on an M or H path`, ...exempt] };
 }
 
 /** Added + deleted lines, not counting paths in `ignore` (docs, fixtures, lockfiles). */

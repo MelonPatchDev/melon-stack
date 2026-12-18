@@ -24,7 +24,7 @@ export function main(args, config) {
   const { copies, matched, tiers } = fetched.status === 0 ? vendoredCopies(all, pr.headRefOid, config.root, config.tiers) : { copies: [], matched: [], tiers: config.tiers };
   const files = all.filter((f) => !matched.includes(f));
   const focus = focusFiles(files, tiers, config.hotspots);
-  const { tier } = requiredTier(all, tiers);
+  const { tier } = requiredTier(all, tiers, { hotspots: config.hotspots });
   const rest = files.filter((f) => !focus.some((x) => x.path === f.path));
 
   console.log(`#${number}: ${all.length} files; the change alone needs tier:${tier}.`);
