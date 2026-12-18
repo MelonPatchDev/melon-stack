@@ -25,9 +25,11 @@ import { readDecisionLog } from './records.mjs';
 
 export const help = `melon gate <pr> [--fix] [--json]
   Checks a PR against the mechanical merge conditions:
-    tier label (raised automatically: H for systemic paths or edits to rule docs; M for M paths,
-    held hotspots or code churn over tiers.sMaxChurn; files in a vendored CLI copy that match its
-    melon-manifest.json at the head don't count as churn), needs-owner/parked (and owner-review when
+    tier label (raised automatically: H for a logic file on a systemic path or an edit to a rule
+    doc; M for a logic file on an M path, a hotspot held by a logic file, or code churn over
+    tiers.sMaxChurn. tiers.nonLogic files (tests, docs, config) don't raise a glob floor or a
+    hotspot, but an exact h/m path keeps its floor for any file; files in a vendored CLI copy that
+    match its melon-manifest.json at the head don't count as churn), needs-owner/parked (and owner-review when
     gate.ownerReviewBlocks is on), Closes #n, required PR sections (pr.requiredSectionsByTier for
     the tier, else pr.requiredSections), the change questions for the tier, TODOs without an issue
     number, decisions graduated (every open decision-log entry for a closed issue has a
@@ -151,7 +153,7 @@ export function evaluate(number, config, { fix = false } = {}) {
   // don't count as churn, but its paths still count for the h/m lists.
   const { copies, matched, tiers } = fetched.status === 0 ? vendoredCopies(files, head, cwd, config.tiers) : { copies: [], matched: [], tiers: config.tiers };
   const held = hotspotsHeld(files, config.hotspots);
-  const { tier: need, reasons } = requiredTier(files, tiers, { heldHotspots: held });
+  const { tier: need, reasons } = requiredTier(files, tiers, { hotspots: config.hotspots });
   const { tier: labelled, count } = tierFromLabels(pr.labels);
   const tier = labelled ? maxTier(labelled, need) : need;
   const why = need === 's' ? '' : ` (${reasons.slice(0, 3).join('; ')}${reasons.length > 3 ? '; …' : ''})`;

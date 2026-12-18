@@ -16,6 +16,7 @@ Lives at the target repo's root. Every field is optional except where a command 
 | `tiers.m` | `[]` | gate | paths that require at least M |
 | `tiers.sMaxChurn` | `400` | gate | more changed lines of code than this requires at least M |
 | `tiers.churnIgnore` | docs, `*.md`, fixtures, snapshots, lockfiles | gate, focus | paths that don't count toward churn |
+| `tiers.nonLogic` | tests (`**/test/**`, `**/tests/**`, `**/__tests__/**`, `*.test.*`, `*.spec.*`), docs (`docs/**`, `*.md`), config (`*.json`, `*.yml`, `*.yaml`, `*.toml`) | gate, focus, launch, status | files that aren't logic: on a glob `h`/`m` path, or holding a hotspot, they don't raise the tier (an exact `h`/`m` path keeps its floor for any file; `hEdits` and churn still count). A repo's list replaces the default. `melon launch` reads it for the Owned-paths floor and the eligible tier |
 | `hotspots[]` | `[]` | gate, status | `{ name, paths, appendOnly? }`. A PR holds a hotspot when it modifies, removes or renames a matching file. New files never count, and neither do `appendOnly` files whose diff deletes no line. |
 | `migrations.paths` | `[]` | gate, status | adding a file here takes the single migration slot |
 | `pr.requiredSections` | Plan, State, Data, Impact, Decisions, Unconfirmed facts | gate | each must appear as a heading (`## X`) or bold label (`**X:**`) |

@@ -47,8 +47,8 @@ idea ──melon-concept──▶ spec + sliced issues (briefs, tiers, dependenc
 ### Tiers
 | Tier | When | What it gets |
 |---|---|---|
-| `tier:s` | small: no risky path, no shared hotspot, ≤400 changed lines of code | a scripted gate and recorded local checks. **No reviewer agent, no PR CI**; CI runs on `main` after a batch. |
-| `tier:m` | the default | a reviewer writes the test plan before seeing code (the builder doesn't wait for it), one review pass, at most one fix round, then CI once |
+| `tier:s` | the default when eligible: no logic change on a risky path or shared hotspot (tests, docs and config don't count), ≤400 changed lines of code | a scripted gate and recorded local checks. **No reviewer agent, no PR CI**; CI runs on `main` after a batch. |
+| `tier:m` | a logic change on a risky path or shared hotspot, a bigger change, or a risk the paths don't show (named on the brief's Tier line) | a reviewer writes the test plan before seeing code (the builder doesn't wait for it), one review pass, at most one fix round, then CI once |
 | `tier:h` | **only** where a break would be systemic: formula code, the stored format, auth | as M, but the test plan is agreed before code and up to two fix rounds, plus a design check against the code before building, an in-depth read of the risky files (`melon focus`), and hand-computed golden tests |
 
 The orchestrator sets the tier. The CLI only ever raises it, from the paths and size of the change.

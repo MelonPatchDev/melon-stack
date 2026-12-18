@@ -28,6 +28,10 @@ import {
   todoViolations,
 } from '../lib/rules.mjs';
 import { parseArgs } from '../melon.mjs';
+import { DEFAULTS, loadConfig } from '../lib/config.mjs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 test('globs: ** spans directories, * stays in one segment, {a,b} alternates', () => {
   assert.ok(matchesAny('packages/db/src/schema.ts', ['packages/db/**']));
@@ -60,10 +64,91 @@ test('requiredTier: M for M paths, held hotspots and churn; docs and fixtures do
   assert.equal(requiredTier([f('packages/contracts/a.ts')], tiers).tier, 'm');
   assert.equal(requiredTier([f('apps/web/a.ts', 60, 50)], tiers).tier, 'm');
   assert.equal(requiredTier([f('apps/web/a.ts', 10), f('docs/x.md', 900), f('t/fixtures/y.json', 900)], tiers).tier, 's');
-  const held = requiredTier([f('apps/web/a.ts')], tiers, { heldHotspots: ['profile'] });
+  const held = requiredTier([{ ...f('apps/web/a.ts', 1, 1), status: 'modified' }], tiers, { hotspots: [{ name: 'profile', paths: ['apps/web/**'] }] });
   assert.equal(held.tier, 'm');
   assert.match(held.reasons[0], /hotspot profile/);
   assert.equal(requiredTier([], tiers).tier, 's');
+});
+
+// #79: tier by risk and size, not folder. Floors are globs here, except one exact file per list.
+const nl = {
+  h: ['packages/analytics/**', 'packages/db/schema.ts'],
+  hEdits: ['docs/RULES.md'],
+  m: ['packages/contracts/**', 'melon.config.json'],
+  sMaxChurn: 100,
+  churnIgnore: ['docs/**', '**/*.md', '**/fixtures/**'],
+  nonLogic: DEFAULTS.tiers.nonLogic,
+};
+const mod = (path, additions = 1, deletions = 0) => ({ path, additions, deletions, status: 'modified' });
+
+test('requiredTier: non-logic files on a glob M floor stay S; logic files and churn still raise it (#79)', () => {
+  const md = requiredTier([mod('packages/contracts/README.md', 30, 5)], nl);
+  assert.equal(md.tier, 's');
+  assert.deepEqual(md.reasons, ['0 changed lines of code, no logic change on an M or H path', 'packages/contracts/README.md on an M path (not logic: **/*.md)']);
+  for (const p of ['packages/contracts/test/a.mjs', 'packages/contracts/src/a.test.ts', 'packages/contracts/src/__tests__/b.ts']) {
+    assert.equal(requiredTier([mod(p, 60, 40)], nl).tier, 's', `${p} at sMaxChurn`);
+    const over = requiredTier([mod(p, 60, 41)], nl);
+    assert.equal(over.tier, 'm', `${p} over sMaxChurn`);
+    assert.deepEqual(over.reasons, ['101 changed lines of code (S allows 100)']);
+  }
+  assert.equal(requiredTier([mod('packages/contracts/schema.json', 3, 3)], nl).tier, 's');
+  const logic = requiredTier([mod('packages/contracts/src/a.ts')], nl);
+  assert.equal(logic.tier, 'm');
+  assert.deepEqual(logic.reasons, ['packages/contracts/src/a.ts (M path)']);
+});
+
+test('requiredTier: on a glob H floor, tests alone are S, logic is H; hEdits wins over nonLogic (#79)', () => {
+  assert.equal(requiredTier([mod('packages/analytics/test/x.test.ts', 20, 5)], nl).tier, 's');
+  assert.equal(requiredTier([mod('packages/analytics/src/x.ts')], nl).tier, 'h');
+  const edit = requiredTier([mod('docs/RULES.md', 3, 1)], nl);
+  assert.equal(edit.tier, 'h');
+  assert.deepEqual(edit.reasons, ['docs/RULES.md (edits existing rules)']);
+  assert.equal(requiredTier([mod('docs/RULES.md', 3, 0)], nl).tier, 's');
+});
+
+test('requiredTier: an exact floor path keeps its floor for any file; only glob floors exempt non-logic files (#79)', () => {
+  const cfg = requiredTier([mod('melon.config.json', 1, 1)], nl);
+  assert.equal(cfg.tier, 'm');
+  assert.deepEqual(cfg.reasons, ['melon.config.json (M path)']);
+  assert.equal(requiredTier([mod('packages/db/schema.ts', 1, 1)], { ...nl, nonLogic: ['**/*.ts'] }).tier, 'h');
+});
+
+test('requiredTier: mixed diffs, reasons name only the logic files (#79)', () => {
+  assert.equal(requiredTier([mod('packages/contracts/notes.md'), mod('apps/web/a.ts')], nl).tier, 's');
+  const both = requiredTier([mod('packages/contracts/src/a.ts'), mod('packages/contracts/notes.md')], nl);
+  assert.equal(both.tier, 'm');
+  assert.deepEqual(both.reasons, ['packages/contracts/src/a.ts (M path)']);
+});
+
+test('requiredTier: a held hotspot raises to M only when a logic file holds it (#79)', () => {
+  const hotspots = [{ name: 'guide', paths: ['skills/guide/**'] }];
+  const doc = requiredTier([mod('skills/guide/SKILL.md', 2, 2)], nl, { hotspots });
+  assert.equal(doc.tier, 's');
+  assert.deepEqual(doc.reasons, ['0 changed lines of code, no logic change on an M or H path', 'skills/guide/SKILL.md holds hotspot guide (not logic: **/*.md)']);
+  const code = requiredTier([mod('skills/guide/run.mjs', 2, 2)], nl, { hotspots });
+  assert.equal(code.tier, 'm');
+  assert.deepEqual(code.reasons, ['holds hotspot guide']);
+  // Per file: a logic file outside the hotspot doesn't make the doc's hold count.
+  assert.equal(requiredTier([mod('skills/guide/SKILL.md', 2, 2), mod('apps/web/a.ts')], nl, { hotspots }).tier, 's');
+  // Adding a file holds nothing, as before.
+  assert.equal(requiredTier([{ ...mod('skills/guide/new.mjs'), status: 'added' }], nl, { hotspots }).tier, 's');
+});
+
+test('tiers.nonLogic: a repo value replaces the default; [] gives the old tiers; unset gives the default (#79)', () => {
+  const noJson = DEFAULTS.tiers.nonLogic.filter((g) => g !== '**/*.json');
+  assert.equal(requiredTier([mod('packages/contracts/schema.json')], { ...nl, nonLogic: noJson }).tier, 'm');
+  assert.equal(requiredTier([mod('packages/contracts/README.md')], { ...nl, nonLogic: [] }).tier, 'm');
+  assert.equal(requiredTier([mod('packages/analytics/test/x.test.ts')], { ...nl, nonLogic: [] }).tier, 'h');
+  const dir = mkdtempSync(join(tmpdir(), 'melon-nonlogic-'));
+  writeFileSync(join(dir, 'melon.config.json'), JSON.stringify({ tiers: { m: ['src/**'] } }));
+  assert.deepEqual(loadConfig(dir).tiers.nonLogic, DEFAULTS.tiers.nonLogic);
+  writeFileSync(join(dir, 'melon.config.json'), JSON.stringify({ tiers: { nonLogic: ['docs/**'] } }));
+  assert.deepEqual(loadConfig(dir).tiers.nonLogic, ['docs/**']);
+  assert.deepEqual(DEFAULTS.tiers.nonLogic, [
+    '**/test/**', '**/tests/**', '**/__tests__/**', '**/*.test.*', '**/*.spec.*',
+    'docs/**', '**/*.md',
+    '**/*.json', '**/*.yml', '**/*.yaml', '**/*.toml',
+  ]);
 });
 
 test('focusFiles: systemic paths, rule edits and hotspots, nothing else', () => {

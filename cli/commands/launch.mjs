@@ -3,10 +3,10 @@
 // branch (skipped by --check), it never writes to GitHub or git.
 import { join } from 'node:path';
 import { getIssue, getPrFiles, listOpenIssues } from '../lib/github.mjs';
-import { closedIssues, hotspotsHeld, labelLine, tierFromLabels } from '../lib/rules.mjs';
+import { closedIssues, hotspotsHeld, labelLine, TIERS, tierFromLabels } from '../lib/rules.mjs';
 import { ghJson, tryRun } from '../lib/sh.mjs';
 import { transcriptRoot } from './ledger.mjs';
-import { tierWarning } from './status.mjs';
+import { eligibleTier, lineItems, tierWarning } from './status.mjs';
 
 export const help = `melon launch <issue> --role builder|reviewer [--check]
   Checks the issue, then prints the setup block to paste into the agent's prompt: branch, base sha
@@ -19,19 +19,21 @@ export const help = `melon launch <issue> --role builder|reviewer [--check]
       names it) is held by another open PR (not parked, not closing this issue) or claimed by a
       status:building issue with no PR yet; or that line names a hotspot the config doesn't have;
     - --role reviewer on a tier:s issue (S has no reviewer).
+  Warns (first line of the block; the launch goes ahead) when the label is above the eligible tier
+  and the brief's **Tier:** line gives no reason the paths don't show. Eligible: the Owned-paths
+  floor (tiers.nonLogic paths don't count toward a glob floor; an exact h/m path keeps its floor),
+  M when a logic owned path overlaps a hotspot or the Hotspots line names one, M unless
+  **Expected size:** is small. The reason is the text after "because" (after the tier:x token when
+  there's none), less backticked spans, path-like words (a / or a file extension) and floor words
+  (it, changes, touches, on, the, path, floor, hotspot, tier, owned, file, m, h, ...): fewer than
+  3 words left is no reason.
   A gh call that fails prints UNCHECKED: never a pass.
-  --check  the same checks, no fetch and no block: prints nothing when they pass
+  --check  the same checks, no fetch and no block: prints nothing when they pass (nor the warning)
   Exit 0: launch. 1: refused or unchecked (the message holds the fix). 2: usage.`;
 
 const AGENTS = { builder: 'melon-stack:melon-builder', reviewer: 'melon-stack:melon-reviewer' };
 const firstLine = (s) => String(s ?? '').trim().split('\n')[0];
 const unchecked = (check, err) => `UNCHECKED ${check}: ${firstLine(err.message)}. Not a pass: re-run when it works.`;
-
-/** The words on a brief line: backticked items when there are any, else the first word of each comma item. */
-function items(line) {
-  const quoted = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim());
-  return quoted.length ? quoted : line.split(',').map((p) => p.trim().split(/\s/)[0]).filter(Boolean);
-}
 
 /**
  * Hotspots an issue needs: those its Owned paths overlap (tierWarning's glob approximation, asked
@@ -40,12 +42,38 @@ function items(line) {
  */
 export function hotspotsNeeded(body, hotspots) {
   const line = labelLine(body, 'Hotspots it may touch') ?? '';
-  const named = /^none\b/i.test(line) ? [] : items(line);
+  const named = /^none\b/i.test(line) ? [] : lineItems(line);
   const known = new Set(hotspots.map((h) => h.name));
   const names = hotspots
     .filter((h) => named.includes(h.name) || tierWarning(body, ['tier:s'], { m: h.paths }) !== null)
     .map((h) => h.name);
   return { names, unknown: named.filter((n) => !known.has(n)) };
+}
+
+const FLOOR_WORDS = new Set(
+  "it it's its this that changes change changed touches touch edits edit is are on in under to the a an and or of path paths floor floors hotspot hotspots tier owned file files s m h".split(' '),
+);
+
+/** The words of a brief's Tier reason the paths don't already show (see the help). */
+export function tierReason(body) {
+  const line = labelLine(body, 'Tier') ?? '';
+  const at = line.search(/\bbecause\b/i);
+  const text = at >= 0 ? line.slice(at + 'because'.length) : line.replace(/^\s*(tier:)?[smh]\b/i, '');
+  return text
+    .replace(/`[^`]*`/g, ' ')
+    .split(/\s+/)
+    .filter((w) => !w.includes('/') && !/\w\.\w+\W*$/.test(w))
+    .map((w) => w.replace(/^[^\w']+|[^\w']+$/g, '').toLowerCase())
+    .filter((w) => w && !FLOOR_WORDS.has(w));
+}
+
+/** The warning for a label above the eligible tier with no reason given; null otherwise. */
+function overTierWarning(n, issue, config) {
+  const label = tierFromLabels(issue.labels).tier;
+  const eligible = eligibleTier(issue.body, config.tiers, config.hotspots);
+  if (!label || !eligible || TIERS.indexOf(label) <= TIERS.indexOf(eligible.tier) || tierReason(issue.body).length >= 3) return null;
+  const why = eligible.reasons.length ? eligible.reasons.join('; ') : 'no logic Owned path on a floor or hotspot, Expected size small';
+  return `WARN #${n}: label says ${label}, eligible tier is ${eligible.tier} (${why}), and the brief's **Tier:** line gives no reason the paths don't show. Lower it: gh issue edit ${n} --remove-label tier:${label} --add-label tier:${eligible.tier}, or give the reason after "because".`;
 }
 
 function slug(title) {
@@ -160,7 +188,8 @@ export function main(args, config) {
   const home = transcriptRoot(config); // the main checkout, even when run from a worktree
   const scratch = join(home, '.melon', 'scratch', `${n}-${role}`);
   const decided = '- Decided since the issue was written: <fill in, or "nothing">';
-  const lines = [`Launch ${role} #${n} (tier:${tier})`, `Agent: description "${role} #${n}", subagent_type "${AGENTS[role]}"`, '', 'Prompt:'];
+  const warning = overTierWarning(n, issue, config);
+  const lines = [...(warning ? [warning, ''] : []), `Launch ${role} #${n} (tier:${tier})`, `Agent: description "${role} #${n}", subagent_type "${AGENTS[role]}"`, '', 'Prompt:'];
   if (role === 'builder') {
     const branch = `${n}-${slug(issue.title)}`;
     const worktree = join(home, '.melon', 'worktrees', branch);
