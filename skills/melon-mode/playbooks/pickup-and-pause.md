@@ -19,6 +19,6 @@ Skip full onboarding. Read, in order:
 4. `git log --oneline origin/main..HEAD` and the diff of the last commit;
 5. **the previous agent's worktree, if it still exists:** `git -C <worktree> status --short` and `git -C <worktree> diff --stat`. A stop at a usage limit leaves no `wip:` commit and a stale State; uncommitted work there is the real resume point. Commit it as `wip:` from that worktree and continue there, rather than redoing it.
 
-Then run `melon check` to see where things stand, and continue from State's "next". If State and the code disagree, trust the code, fix State first, and say so in your first message.
+Then run `melon check --affected` to see where things stand (CI runs the full suite; don't wait on it locally), and continue from State's "next". If State and the code disagree, trust the code, fix State first, and say so in your first message.
 
 Orchestrator pick-up is the cold start in the orchestrate playbook (step 0).

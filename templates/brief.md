@@ -1,8 +1,9 @@
 ## Brief
 <!-- Written once by the orchestrator (or melon-concept), at design time. The builder starts from this instead of reading every doc.
-S tier: Goal, Done check and Owned paths are enough; add other fields only when they apply. -->
+S tier: Goal, Serves, Done check and Owned paths are enough; add other fields only when they apply. -->
 **Goal:** <!-- one or two sentences: what users get, and for which persona -->
 **Asked for:** <!-- who asked, why, and the urgency they stated; input for the orchestrator's order, not an order. Omit for work the orchestrator planned itself -->
+**Serves:** <!-- the MVP item (direction record) or user story this delivers --> **Why now:** <!-- the user-visible or risk outcome that makes it due now --> **If we don't:** <!-- the consequence. A brief that can't fill this line isn't started -->
 **Done check:** <!-- something that can pass or fail: the tests, a command and its expected output, a budget -->
 **Tier:** tier:<s|m|h>, because <!-- above the lowest eligible tier, the risk the paths don't show; melon launch warns when this only restates paths -->
 **Expected size:** <!-- small | medium | large; medium and large builds hand back at each milestone -->

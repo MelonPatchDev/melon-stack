@@ -31,11 +31,14 @@ The repo's `CLAUDE.md` wins over anything here. **Load the `melon-stack:melon-mo
 
 ## Slice into issues
 - **One issue = one complete, user-visible slice** with its tests. Never split by layer. Split anything likely over ~3,000 changed lines (not counting fixtures).
-- **Each issue gets a brief** (`templates/brief.md`), including `Depends on:`, expected size, owned paths, the stop point, hotspots, design excerpts with **`file:line` references to the code on `main`**, the decision-log entries it settles, and acceptance criteria.
+- **Each issue gets a brief** (`templates/brief.md`), including the **Serves** line (the MVP item or user story, why now, if we don't), `Depends on:`, expected size, owned paths, the stop point, hotspots, design excerpts with **`file:line` references to the code on `main`**, the decision-log entries it settles, and acceptance criteria.
+- **A slice that can't fill its Serves line isn't started:** leave it out, or file it labelled `parked` with what would make it due.
 - **Labels:** `tier:*`, `area:*`, and `status:ready` once the brief is complete. Note any hotspot or migration slot each will hold.
 - **H issues** need no separate design agent: the H reviewer checks the brief against the code in its first phase.
 
 ## Direction
+**The MVP:** when the design sets or changes what the current milestone must deliver, fill the direction record's **MVP** section (`templates/direction.md`): the feature set and its exit test, never a duration or a date. Each brief's Serves line names an item from it, or a user story.
+
 Fill the brief's **Asked for** line: who asked, why, and the urgency they stated. Place the work in the direction record if you can say where it sits and why (for which persona, the bets it rests on, **what result would change the plan**): `melon direction place #n --why "…" [--after #m]`, never a hand edit of the order. Otherwise leave it out, and `melon status` lists it for the orchestrator to place. Re-read an issue's labels just before refining its brief: `status:building` means a builder has it.
 
 ## Reply

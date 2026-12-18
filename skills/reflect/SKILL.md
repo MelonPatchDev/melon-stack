@@ -21,7 +21,7 @@ disable-model-invocation: true
 
    | Finding | Goes to |
    |---|---|
-   | A check, type, lint or gate rule could enforce it | the `melon-correct` backlog: a `found-by-agent` issue, not prose |
+   | A check, type, lint or gate rule could enforce it | the `melon-correct` backlog: `melon finding "<title>" --area <x>`, not prose |
    | About how melon-stack works (a playbook step, a skill, a template) | an edit to the melon-stack repo, as an issue or PR there |
    | About this repo (a command, a quirk, a rule) | `CLAUDE.md` or `docs/agent-map.md` |
    | The owner's personal style | their `-mode` skill (`automate-me`) |

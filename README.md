@@ -31,7 +31,7 @@ Claude Code prefixes plugin skills, so `melon-mode` is `/melon-stack:melon-mode`
 
 Requirements: Node 22+, `git`, and the GitHub CLI (`gh`) signed in.
 
-Limits: one repo per orchestrator, GitHub for the records, markers and CI dispatch (another tracker fails with a clear message), and Claude Code transcripts on the machine that runs `melon ledger`.
+Limits: one repo per orchestrator (across several repos, an orchestrator runs only while its project has MVP-path work, and reports only when something changes state; see [orchestrate §9](skills/melon-mode/playbooks/orchestrate.md)), GitHub for the records, markers and CI dispatch (another tracker fails with a clear message), and Claude Code transcripts on the machine that runs `melon ledger`.
 
 ## How work flows
 
@@ -39,7 +39,7 @@ Limits: one repo per orchestrator, GitHub for the records, markers and CI dispat
 idea ──melon-concept──▶ spec + sliced issues (briefs, tiers, dependencies)
      ──orchestrator──▶ builder (+ reviewer for M/H) per issue, up to 3 in parallel
      ──test plan────▶ reviewer posts TEST PLAN blind; H: builder agrees before code
-     ──build────────▶ design settled, milestones, diff self-review, melon check
+     ──build────────▶ design settled, milestones, diff self-review, melon check (--affected for M/H)
      ──gate─────────▶ melon gate + verdict (M/H) + CI once (M/H)
      ──merge────────▶ melon merge: squash, daily log with the measured ledger
 ```
@@ -48,7 +48,7 @@ idea ──melon-concept──▶ spec + sliced issues (briefs, tiers, dependenc
 | Tier | When | What it gets |
 |---|---|---|
 | `tier:s` | the default when eligible: no logic change on a risky path or shared hotspot (tests, docs and config don't count), ≤400 changed lines of code | a scripted gate and recorded local checks. **No reviewer agent, no PR CI**; CI runs on `main` after a batch. |
-| `tier:m` | a logic change on a risky path or shared hotspot, a bigger change, or a risk the paths don't show (named on the brief's Tier line) | a reviewer writes the test plan before seeing code (the builder doesn't wait for it), one review pass, at most one fix round, then CI once |
+| `tier:m` | a logic change on a risky path or shared hotspot, a bigger change, or a risk the paths don't show (named on the brief's Tier line) | a reviewer writes the test plan before seeing code (the builder doesn't wait for it), one review pass, at most one fix round, then CI once: the builder runs only the affected tests locally, and the CI run is the evidence |
 | `tier:h` | **only** where a break would be systemic: formula code, the stored format, auth | as M, but the test plan is agreed before code and up to two fix rounds, plus a design check against the code before building, an in-depth read of the risky files (`melon focus`), and hand-computed golden tests |
 
 The orchestrator sets the tier. The CLI only ever raises it, from the paths and size of the change.
@@ -105,7 +105,7 @@ melon-stack's playbooks carry process only. Your product's rules (how numbers re
 
 </details>
 
-Agents: [`melon-builder`](agents/melon-builder.md) and [`melon-reviewer`](agents/melon-reviewer.md). Templates for briefs, test plans, verdicts, hand-offs, the records and the agent map are in [`templates/`](templates/).
+Agents: [`melon-builder`](agents/melon-builder.md) and [`melon-reviewer`](agents/melon-reviewer.md). Templates for briefs, test plans, verdicts, hand-offs, the daily digest, the records and the agent map are in [`templates/`](templates/).
 
 Companions we recommend but don't bundle: Anthropic's [`frontend-design`](https://github.com/anthropics/claude-plugins-official) plugin for UI work, and any data-visualization skill you trust for charts.
 

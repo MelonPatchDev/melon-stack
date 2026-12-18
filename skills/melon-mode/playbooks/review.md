@@ -15,7 +15,7 @@
 
 ## What blocks
 This is the only list. The agent files and docs point here. A verdict is `CHANGES` only for a finding with one of these proofs:
-1. **A failing test or run** at this head: the command and its output.
+1. **A failing test or run** at this head: the command and its output, or the CI run's link.
 2. **A plan case missing or weakened:** the `T<n>` line, and the test that doesn't assert it. M: a case the builder disputed in `PLAN DIFFERS` isn't missing; give your answer in the verdict, and if you still disagree the orchestrator decides.
 3. **A quoted line the change breaks:** a ground rule, a spec or rules-doc section, an open decision-log entry it reverses without listing it, or (for a new pattern) the agent map's Design intent.
 4. **An Impact claim that's false,** or a UX effect it leaves out: the claim, and the code that contradicts it.
@@ -23,11 +23,13 @@ This is the only list. The agent files and docs point here. A verdict is `CHANGE
 
 Never blocking on its own: a system change nobody named (it goes to the orchestrator as a checkpoint), scope beyond your prediction, taste, and a suspicion you didn't run.
 
+**CI runs are evidence,** for a proof and against one: a run's link stands where a local command and its output would. **"Fails on the base"** (a test that fails without the change) can be shown by a CI run on a throwaway branch carrying only the new test on top of the base: red there, green on the PR. Dispatch it with `gh workflow run <ci workflow> --ref <branch>`, give the run's link, and delete the branch.
+
 ## Phase 2: the verdict (when the orchestrator sends the PR)
 1. Run `melon focus <pr>`. It lists the **focus files** (systemic paths, rule edits, held hotspots).
    - **H:** read the focus files in depth (`melon focus <pr> --diff`) and skim the rest (`gh pr diff <pr> --name-only`, then open only what a plan case points to).
    - **M:** read the whole diff at normal depth.
-   - Don't re-run the full suite; the builder ran it, and CI runs once.
+   - Don't run the full suite; CI runs it once, and that run is the evidence.
    - **Before reading the PR's Impact,** write your own System line from the diff: every new place for state, contract, data path, extension point or product-specific case. Then compare it with your phase-1 prediction and the builder's answer. Something in the diff that nobody named is a skipped checkpoint: list it in the verdict under **Unnamed system change** with the diff lines and the System line it needs, and let the orchestrator decide it. On its own it doesn't block (see **What blocks**). More than you predicted is scope creep: a note.
 2. **Plan coverage:** for each T<n>, find the test (`file:line`) and confirm it asserts the agreed behaviour, not a weaker one. A missing or weakened case blocks (rule 2).
 3. **What tests can't express**, read in the diff:
@@ -50,7 +52,7 @@ Never blocking on its own: a system change nobody named (it goes to the orchestr
    Write a probe yourself first; that's usually the cheapest way to level 4. If the fact is still below level 4, it blocks (rule 5): post CHANGES asking for one test that fails if the fact is false. If no test can capture it (a race, an external library's behaviour), say so in the verdict instead; the orchestrator runs `interrogate`, and when its verified findings come back empty you post APPROVE with its commands as the level-4 proof.
 5. **UI changes: walk it as each persona.** Take each user story, as each persona, through the screens as the code defines them. Report where they'd stall, misread a figure, or find a step heavy.
 6. **Targeted probes only:** run the specific tests you doubt, or a one-off script for a suspected bug. A suspicion without a run is a note, not a blocker.
-7. **Block only by the list below,** each finding with its proof. Everything else is a note or a `found-by-agent` issue.
+7. **Block only by the list below,** each finding with its proof. Everything else is a note, or a finding filed with `melon finding` (it lands `parked` for the orchestrator to triage).
 8. Post the verdict on the PR (template: `templates/review-verdict.md`). The first line is exactly:
    `REVIEW VERDICT: APPROVE @ <head sha>` or `REVIEW VERDICT: CHANGES @ <head sha> (<n> blocking)`
    then each T<n> with ✓/✗ and `file:line`, the blocking findings with their proof, and your role tag on the last line. Final reply to the orchestrator: one line per finding, then `melon context <n> --role reviewer`'s line (`CONTEXT FULL #<n>` when it exits 1).

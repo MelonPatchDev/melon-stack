@@ -48,6 +48,11 @@ Adoption changes how every agent in the repo works, so do it as one PR, on a bra
    - records instead of repo docs for plans and decisions.
 
    Keep the ground rules.
+
+   **Standing policy.** Ask the owner once, now, what agents would otherwise find out through a refusal or a stall, and write each answer into `CLAUDE.md`'s ground rules:
+   - **releases:** the cadence, and which release or deploy dispatches an agent may run without asking;
+   - **usage limits:** how work resumes after a usage-limit reset (who or what restarts the sessions, and when);
+   - **orchestration shape:** whether this repo runs alone or under an org orchestrator with other repos (orchestrate playbook §9: when an orchestrator runs, what it reports, the daily digest).
 7. **Retire duplicates.** Remove repo-local copies of skills melon-stack provides or makes unnecessary: `grilling`, `simplify-single`, any local orchestration loop melon-mode replaces, and generic design-craft skills (spec writing, domain modeling, module design), whose few opinions now live in `melon-concept` and the melon-mode principles. Keep only skills that are truly specific to the repo. Carry any **lessons or "traps seen"** list from the old process into `melon-correct` as its first input; don't lose them.
 8. **CI:** apply `${CLAUDE_PLUGIN_ROOT}/examples/ci-path-filters.md`:
    - skip `tier:s` PRs;
