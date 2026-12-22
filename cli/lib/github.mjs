@@ -35,6 +35,11 @@ export function getPrFiles(number) {
   }));
 }
 
+/** Every event on an issue or PR (commits, comments, labels), oldest first. */
+export function getTimeline(number) {
+  return ghApiList(`repos/{owner}/{repo}/issues/${number}/timeline?per_page=100`);
+}
+
 export function listOpenPrs() {
   return ghJson([
     'pr',

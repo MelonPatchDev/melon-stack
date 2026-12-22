@@ -45,7 +45,7 @@ Every role asks these of a change, each at the point where it decides:
 - **Long term:** what does it unlock, what does it constrain, and what will be hard to change later?
 - **Bugs, tests, types:** these are system changes too. Is a bug a sign of a gap in the design? What do the tests and types say about the contracts between parts?
 
-Each role's playbook says where it asks them and what an answer triggers: build (checkpoints), review (your own System line before reading the PR's), orchestrate (briefs, colliding System lines, Design intent).
+Each role's playbook says where it asks them and what an answer triggers: build (as it settles the design; answers go on the PR), review (your own System line before reading the PR's), orchestrate (briefs, colliding System lines, Design intent).
 
 ## 4. Context discipline (the main cost lever)
 Everything you read is paid for again on every later call.

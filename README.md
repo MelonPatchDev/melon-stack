@@ -59,7 +59,7 @@ The project melon-stack grew out of spent about 87M raw tokens per merged PR bef
 - the orchestrator's own overhead was about **1%** of the day's tokens;
 - 1 fix round in 5 PRs, 1 red CI run, no reverts. Escape rates aren't known yet.
 
-That's one session with a different model mix, and 0.6.0's ledger over-charged sessions that only visited a PR's branch, so treat the numbers as upper bounds. melon-stack's own instructions are about 4–6k tokens per role. To get your numbers, run `melon ledger --since <date>` before and after adopting, and `melon escapes` to check that cheaper review isn't letting defects through.
+That's one session with a different model mix, and 0.6.0's ledger over-charged sessions that only visited a PR's branch, so treat the numbers as upper bounds. melon-stack's own instructions are about 4–6k tokens per role. To get your numbers, run `melon ledger --since <date>` before and after adopting, `melon escapes` to check that cheaper review isn't letting defects through, and `melon waits` to see where PRs sat.
 
 melon-stack's playbooks carry process only. Your product's rules (how numbers render, how data is handled) go in your `CLAUDE.md`; [examples/ground-rules.md](examples/ground-rules.md) shows the kind.
 
@@ -118,10 +118,11 @@ Companions we recommend but don't bundle: Anthropic's [`frontend-design`](https:
 | `melon check [--full \| --affected] [--record <pr>]` | runs the checks for the changed paths; prints **only failures**, and a last line with the result; a check whose `needs` probe fails is **not run**, never passed; `--record` posts the pass, pinned to the commit, listing any check that didn't run; `--affected` is the builder's pre-push run (each check's `affected` command for the changed packages only, `ciOnly` checks left to CI), since CI is the evidence for M and H |
 | `melon gate <pr> [--fix]` | the mechanical merge conditions: tier, PR sections, TODOs, hotspots, migration slot, clean merge, decisions graduated, test plan and verdict |
 | `melon focus <pr> [--diff]` | the files a reviewer must read in depth, and their diff alone |
-| `melon merge <pr>` | gate → CI per tier (and for an S PR whose checks didn't all run) → squash → daily-log line with the measured ledger → graduated decisions leave the log → batch CI on `main`; run again to finish a merge that stopped part-way |
+| `melon merge <pr> [--dry-run]` | gate → CI per tier (and for an S PR whose checks didn't all run) → squash → daily-log line with the measured ledger → graduated decisions leave the log → batch CI on `main`; run again to finish a merge that stopped part-way; `--dry-run` also names the PRs that would need CI again if this one merged first |
 | `melon ledger <pr>` · `--since <date>` | what the PR really cost, by role, from the session transcripts, counting a session only for its calls on the PR's branch · over a period, work vs. overhead (design and the orchestrator's own sessions, split), per merged PR |
 | `melon context <issue>` · `--transcript <file>` | how full the latest agent on the issue (or that one transcript) is right now; exit 1 over `context.limit`, so a builder hands back at that milestone; `--quiet` says nothing under it |
 | `melon escapes [--since <date>] [--settle <days>] [--cost]` | per tier, how many settled merged PRs later needed a fix (`Caused by: #<pr>`), with median cost beside it |
+| `melon waits [<pr>] [--since <date>]` | where merged PRs waited, per tier: plan agreement, review, merge, CI (and how many runs), owner |
 | `melon launch <issue> --role builder\|reviewer [--check]` | the setup block for one agent (branch, base sha, scratch, agent name and type, owned paths, what's in flight); exit 1 with the fix when the issue is parked, the tier label is below the Owned paths' floor or a needed hotspot is held, `UNCHECKED` when a read fails; `--check` is silent on pass |
 | `melon status [--short]` | the live board: in flight, ready (dependencies closed) in the direction record's order, ready work not placed yet, what each item unlocks, hotspots, a count of parked issues; `--short`: open PRs, building items and the next 3 ready |
 | `melon decision add --for <#n> --text "…"` | adds an open decision to the log with the next free `D<n>`; safe with several writers |

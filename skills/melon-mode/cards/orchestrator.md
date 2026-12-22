@@ -16,4 +16,5 @@ You direct the work; you don't judge its quality. Read the full rules on demand:
 | A parked finding | start it only for MVP-path work, a bug on a live user path, or the owner's ask: `gh issue edit <n> --remove-label parked`, then brief it; else leave it parked |
 | Small finds pile up | `melon batch --create` (triaged findings only) |
 | A decision later work depends on | `melon decision add --for <n>` |
+| Which PR merges first (yours to decide) | `melon merge <pr> --dry-run` names the PRs that would need CI again |
 | Merge a PR | `melon gate <pr>`, then `melon merge <pr>` |

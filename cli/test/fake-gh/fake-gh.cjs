@@ -33,8 +33,9 @@ const pr = () => state.prs[num] ?? fail(`no PR ${num}`);
 const issue = () => state.issues[num] ?? fail(`no issue ${num}`);
 
 if (group === 'api') {
+  const t = /issues\/(\d+)\/timeline/.exec(argv.find((a) => a.includes('/timeline')))?.[1];
   const n = /pulls\/(\d+)\/files/.exec(argv.find((a) => a.includes('/pulls/')))?.[1];
-  out([state.files[n] ?? []]);
+  out([t ? (state.timelines?.[t] ?? []) : (state.files[n] ?? [])]);
 } else if (group === 'pr' && cmd === 'view') {
   out(pick(prJson(pr()), flag('json')));
 } else if (group === 'pr' && cmd === 'list') {
@@ -86,8 +87,8 @@ if (group === 'api') {
   issue().state = 'CLOSED';
   save();
 } else if (group === 'run' && cmd === 'list') {
-  // runs: { <sha>: [{ status, event }] }
-  out((state.runs?.[flag('commit')] ?? []).map((r) => pick(r, flag('json'))));
+  // runs: { <sha>: [{ status, event }] }; branchRuns: { <branch>: [{ createdAt, updatedAt }] }
+  out((flag('branch') ? (state.branchRuns?.[flag('branch')] ?? []) : (state.runs?.[flag('commit')] ?? [])).map((r) => pick(r, flag('json'))));
 } else if (group === 'workflow' && cmd === 'run') {
   // logged only
 } else if (group === 'label' && cmd === 'list') {

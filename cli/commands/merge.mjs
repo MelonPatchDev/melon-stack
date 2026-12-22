@@ -2,7 +2,7 @@
 // The person or agent running it makes no quality judgment; the gate and CI do.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { ciState, comment, getIssue, getPr } from '../lib/github.mjs';
+import { ciState, comment, getIssue, getPr, listOpenPrs } from '../lib/github.mjs';
 import { causedBy, closedIssues, impactSummary, ledgerLine as bodyLedger, localDate, tierFromLabels } from '../lib/rules.mjs';
 import { gh, ghJson, git, tryRun } from '../lib/sh.mjs';
 import { decisionEntries, graduations, record, removeEntries } from '../lib/records.mjs';
@@ -85,7 +85,9 @@ export const help = `melon merge <pr> [--ledger "<text>"] [--dry-run]
   4–6 run unless the daily log already has the PR's line.
   --ledger   the ledger text; otherwise a "Ledger:" line in the PR body, otherwise the measured
              ledger from session transcripts (melon ledger <pr> --line)
-  --dry-run  stop before merging and print what would happen
+  --dry-run  stop before merging and print what would happen, including which other M/H PRs would
+             have to merge main in and run CI again if this one merged first. It informs the
+             order; it doesn't block
 Exit codes: 0 merged, 1 blocked, 3 waiting for CI.`;
 
 function statePath(config) {
@@ -120,6 +122,30 @@ function unfinishedRuns(config, sha) {
     return runs.filter((r) => r.status !== 'completed');
   } catch {
     return [];
+  }
+}
+
+/**
+ * For --dry-run: the other M/H PRs whose CI run this merge would waste. They're ready, contain the
+ * latest main, and have a run going or passed; once main moves, each merges it in and runs CI again.
+ * A fact for whoever decides the order: it never blocks, and a failed read says so.
+ */
+function printStaleAfter(number, config) {
+  const main = config.mainBranch;
+  try {
+    const stale = listOpenPrs()
+      .filter((p) => p.number !== Number(number) && !p.isDraft && !p.labels.includes('parked'))
+      .filter((p) => config.ci.requiredFor.includes(tierFromLabels(p.labels).tier))
+      // Already behind main (exit 1): this merge costs it nothing new. The gate fetched these heads.
+      .filter((p) => tryRun('git', ['merge-base', '--is-ancestor', `origin/${main}`, p.headRefOid], { cwd: config.root }).status !== 1)
+      .flatMap((p) => {
+        const ci = ciState(getPr(p.number).statusCheckRollup);
+        if (ci === 'success') return [`#${p.number} (CI passed)`];
+        return ci === 'pending' || unfinishedRuns(config, p.headRefOid).length ? [`#${p.number} (CI running)`] : [];
+      });
+    if (stale.length) console.log(`! Merging #${number} first makes these merge ${main} in and run CI again: ${stale.join(', ')}. The order is yours.`);
+  } catch (err) {
+    console.log(`! UNCHECKED: which PRs would need CI again (${err.message.split('\n')[0]})`);
   }
 }
 
@@ -200,6 +226,7 @@ export function main(args, config) {
   }
   const { pr, tier } = gate;
   const main = config.mainBranch;
+  if (args.flags['dry-run']) printStaleAfter(number, config);
   const needsCi = config.ci.requiredFor.includes(tier) || gate.ciNeeded;
 
   if (needsCi) {
