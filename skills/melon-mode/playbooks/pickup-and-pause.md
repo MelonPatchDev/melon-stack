@@ -1,6 +1,6 @@
 # Pick up and pause
 
-## Pause (session cap, a usage limit, or the owner says stop)
+## Pause (over `context.limit`, a usage limit, or the owner says stop)
 1. Finish the current step, or back it out to the last green state. Never leave a half-applied edit.
 2. Commit work in progress (`wip: <step>`), push it, and run nothing else.
 3. Update the PR's **State** block so a stranger can continue:

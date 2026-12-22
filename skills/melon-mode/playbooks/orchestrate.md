@@ -97,9 +97,11 @@ At hand-back (State "ready for gate"):
   - A merge that stopped part-way (the PR is merged but nothing was logged): run `melon merge <pr>` again; it finishes the log, the graduations and the S count without merging twice.
   - Exit 3 means CI was started (merge marks a draft ready, or marks a ready PR draft and ready again when its head has no run) or is still running. Run `gh pr checks <pr> --watch` in the background and end your turn; you're woken when it exits. Then run `melon merge <pr>` again.
   - **Head doesn't contain `main`** (merge says so): in the builder's worktree, run `git merge origin/main`. If it's clean, push it yourself. Approvals and check records survive a merge of `main`, so it costs no new review. Resume the builder only when there are conflicts.
-  - **One M/H PR in CI at a time.**
   - On a red CI run, the PR goes back to draft and to the builder.
-- **Merge in dependency order.** A hotspot file changed on `main` under an approved PR means the reviewer re-checks the affected part after `main` is merged in.
+- **You own the merge order.** The reviewer is done at its verdict; no other role sees every open PR. Merge what others depend on first, then prefer the order that unblocks the most work and wastes the fewest CI runs.
+  - Any merge moves `main`, so an M/H PR already in CI must merge it in and run again. With others in flight, `melon merge <pr> --dry-run` names the PRs that would. Weigh that against how long CI takes here and how urgent this one is.
+  - One M/H PR in CI at a time is the default. Run several when CI is cheap or the wait costs more than a rerun.
+- **A hotspot file changed on `main` under an approved PR:** the reviewer re-checks the affected part after `main` is merged in.
 - After merging:
   - **graduations are scripted:** `melon gate` already checked that every open decision-log entry for this work has a `D<n> → <where>` line, and that the named file and line or test name exist. `melon merge` removes those entries from the log. You don't re-check them; the reviewer checked that each graduation really protects the decision;
   - read the PR's `Data:` line before removing its worktree or volumes;
@@ -112,6 +114,7 @@ At hand-back (State "ready for gate"):
 - **Every 5 merges** (and before any deploy), run the `melon-audit` skill on the 1–2 audits that ran longest ago, plus its `spot-check` of one recently merged PR. Diff reviews miss ground-rule breaks that span PRs, and audits catch them. Record which ran in your hand-off.
 - **When the same review finding shows up twice,** run `melon-correct` on it.
 - **With each audit round, run `melon escapes`.** It shows, per tier, how many recently merged PRs later needed a fix (`Caused by: #<pr>` on the fixing issue). Cost alone can't tell you whether cheaper review is working; this can. If a tier's escape rate climbs (for example M escapes clustering in one area), raise that area's tier floor in `melon.config.json`, or run `interrogate` on that area's recent merges to find what review misses, and say why in the direction record.
+- **In the same round, run `melon waits`.** It shows, per tier, how long merged PRs waited for a plan, a verdict, the merge, CI and the owner. Work on the longest one first; when it's review or merge, more builders only lengthen the queue.
 
 ## 7. Your own context
 You're the longest-lived session, so you're the costliest per call.
@@ -119,10 +122,10 @@ You're the longest-lived session, so you're the costliest per call.
 - **At `context.limit` (melon.config.json), find a good stopping point, write the hand-off and stop.** `melon context --transcript <your session's .jsonl>` reads your context. A good stopping point: the merge in progress is finished, no agent is mid-launch, and nothing is half-recorded in the records. Don't start anything new to get there. Then write the hand-off (§8) and end the session. The next session cold-starts from step 0. Starting fresh is cheaper than carrying the history, and stopping here, before the host auto-compacts, keeps your history from being summarized mid-work.
 
 ## 8. Hand-off (end of every orchestrator session)
-Post `templates/handoff.md` (≤15 lines) as a comment on the direction record: in flight, next, why, open decisions, what would change the plan, last audit and escape rates. Then rewrite **Since you last looked** at the top of the owner list (≤5 lines, written for the owner); it replaces the old text, and in a single repo it is the owner's daily digest (§9). For the session's cost, including your own, run `melon ledger --since <session start date>`; per-PR ledgers leave orchestrator overhead out.
+Post `templates/handoff.md` (≤15 lines) as a comment on the direction record: in flight, next, why, open decisions, what would change the plan, last audit, escape rates and the longest wait. Then rewrite **Since you last looked** at the top of the owner list (≤5 lines, written for the owner); it replaces the old text, and in a single repo it is the owner's daily digest (§9). For the session's cost, including your own, run `melon ledger --since <session start date>`; per-PR ledgers leave orchestrator overhead out.
 
 ## 9. Several repos: when an orchestrator runs, and what it reports
 For an owner with work in several repos, under one org orchestrator. A single repo follows the reporting rules too.
 - **One orchestrator per active project, at most two at once.** Start a repo's orchestrator when its project has MVP-path work ready, and stop it when the project is done, idle (§1) or blocked on the owner: it writes its hand-off (§8) and ends the session. No orchestrator stands by looking for work. They share one usage limit; resume after a reset as the repo's `CLAUDE.md` says (set at adoption by `melon-setup`).
-- **Report only on a state change:** merged, blocked, needs a decision, done. A turn whose only news is "still waiting" ends without a report, to the parent or on the tracker. The one-line end-of-turn markers (`RUNNING`, `READY FOR PLAN`, `WAITING ON PLAN`, `TEST PLAN POSTED`) aren't reports: they tell the parent whom to wake (§3), and the parent ends its own turn silently on one.
+- **Report only on a state change:** merged, blocked, needs a decision, done. A turn whose only news is "still waiting" ends without a report, to the parent or on the tracker. The one-line end-of-turn markers (`RUNNING`, `READY FOR PLAN`, `WAITING ON PLAN`, `TEST PLAN POSTED`, `CONTEXT FULL`) aren't reports: they tell the parent whom to wake (§3), and the parent ends its own turn silently on one.
 - **One digest a day for the owner** (`templates/digest.md`). With an org layer, the org orchestrator sends it, combined from the repo orchestrators' owner lists and hand-offs; repo orchestrators don't message the owner. In a single repo, the daily rewrite of **Since you last looked** is the digest (§8).

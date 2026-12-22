@@ -52,7 +52,7 @@ Never blocking on its own: a system change nobody named (it goes to the orchestr
    Write a probe yourself first; that's usually the cheapest way to level 4. If the fact is still below level 4, it blocks (rule 5): post CHANGES asking for one test that fails if the fact is false. If no test can capture it (a race, an external library's behaviour), say so in the verdict instead; the orchestrator runs `interrogate`, and when its verified findings come back empty you post APPROVE with its commands as the level-4 proof.
 5. **UI changes: walk it as each persona.** Take each user story, as each persona, through the screens as the code defines them. Report where they'd stall, misread a figure, or find a step heavy.
 6. **Targeted probes only:** run the specific tests you doubt, or a one-off script for a suspected bug. A suspicion without a run is a note, not a blocker.
-7. **Block only by the list below,** each finding with its proof. Everything else is a note, or a finding filed with `melon finding` (it lands `parked` for the orchestrator to triage).
+7. **Block only by the What blocks list,** each finding with its proof. Everything else is a note, or a finding filed with `melon finding` (it lands `parked` for the orchestrator to triage).
 8. Post the verdict on the PR (template: `templates/review-verdict.md`). The first line is exactly:
    `REVIEW VERDICT: APPROVE @ <head sha>` or `REVIEW VERDICT: CHANGES @ <head sha> (<n> blocking)`
    then each T<n> with ✓/✗ and `file:line`, the blocking findings with their proof, and your role tag on the last line. Final reply to the orchestrator: one line per finding, then `melon context <n> --role reviewer`'s line (`CONTEXT FULL #<n>` when it exits 1).

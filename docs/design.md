@@ -82,8 +82,11 @@ The direction record holds the "why" (milestone, persona, bets, why this order, 
 
 **Cost is half the measurement.** S skips review and M gets a single pass, so a falling ledger could just mean defects are getting through. A bug traced to a merged PR carries `Caused by: #<pr>`, and `melon escapes` reports per tier how many merged PRs later needed a fix. A tier whose escape rate climbs gets a higher floor or more review. Together, the two numbers say whether the savings are real.
 
+**Time is the third number.** Tokens don't show a PR sitting in a queue, so `melon waits` reads GitHub timestamps and reports per tier how long merged PRs waited for a plan, a verdict, the merge, CI and the owner. It says which queue to shorten before adding builders to it.
+
 ## Parallelism, small bugs, audits
 - **Up to 3 builders** on parallel work is the main payoff of agents. Hotspots (shared files where parallel edits cause rework) and one migration in flight keep them from colliding.
+- **The orchestrator owns the merge order,** because it's the only role that sees every open PR. The CLI enforces what's unsafe (a head without `main`, a missing verdict, red CI) and reports what a merge would cost the others (`melon merge --dry-run`), but doesn't pick the order: whether a CI rerun is worth it depends on the repo's CI and the urgency.
 - **Small bugs batch:** one builder fixes several S items in an area in one session, paying the onboarding cost once.
 - **Audits** are a script that flags suspect files plus one model pass over only what's flagged, one or two per milestone. A diff review can't see a ground-rule break that spans PRs; an audit can.
 - **Lessons become checks,** at the highest level that works: architecture, then types, lint or a gate rule, then a test, docs last. The check is named after the rule, so the rule's words find it, and the prose it replaces is deleted.

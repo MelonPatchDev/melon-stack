@@ -8,8 +8,8 @@ export const help = `melon labels [--apply]
 
 export function labelSet(config) {
   return [
-    ['tier:s', '0e8a16', 'Small/mechanical: scripted gate, no reviewer, no PR CI'],
-    ['tier:m', 'fbca04', 'Default: test plan before code, one review pass, CI once'],
+    ['tier:s', '0e8a16', 'Default when eligible: scripted gate, no reviewer, no PR CI'],
+    ['tier:m', 'fbca04', 'Risky path or bigger change: blind test plan, one review pass, CI'],
     ['tier:h', 'b60205', 'Systemic risk: design check, focus-file review, golden tests'],
     ['status:ready', 'c5def5', 'Brief written; can start'],
     ['status:building', '1d76db', 'A builder is on it'],

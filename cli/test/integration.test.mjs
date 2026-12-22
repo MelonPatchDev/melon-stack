@@ -1980,3 +1980,75 @@ test('labels: parked reads as the intake state (#92)', () => {
   t.run('labels', '--apply');
   assert.ok(t.calls().includes('label create parked --color bfdadc --description Not started until triaged (agent findings, side work); tooling skips it'), t.calls().join('\n'));
 });
+
+/** PR 8 (M) ready, on the latest main, with `rollup` as its checks; PR 7 (S) recorded. */
+function twoInFlight(rollup) {
+  const t = setup();
+  t.setState((s) => {
+    s.prs[8].isDraft = false;
+    s.prs[8].statusCheckRollup = rollup;
+  });
+  assert.equal(t.run('check', '--record', '7').code, 0);
+  return t;
+}
+
+test('merge --dry-run names the M/H PRs whose CI this merge would waste, and neither blocks nor writes', () => {
+  for (const [rollup, state] of [[[{ status: 'IN_PROGRESS' }], 'CI running'], [[{ conclusion: 'SUCCESS' }], 'CI passed']]) {
+    const t = twoInFlight(rollup);
+    const before = JSON.stringify(t.state());
+    const r = t.run('merge', '7', '--dry-run', '--ledger', 'x');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, new RegExp(`Merging #7 first makes these merge main in and run CI again: #8 \\(${state}\\)`));
+    assert.match(r.out, /Dry run: would squash-merge #7/);
+    assert.equal(JSON.stringify(t.state()), before);
+  }
+});
+
+test('merge --dry-run: a run not on the PR yet counts; a draft, no run, or a head already behind main does not', () => {
+  const t = twoInFlight([]);
+  const dry = () => t.run('merge', '7', '--dry-run', '--ledger', 'x').out;
+  assert.doesNotMatch(dry(), /run CI again/);
+  t.setState((s) => {
+    s.runs = { [t.shaM]: [{ status: 'queued', event: 'workflow_dispatch' }] };
+  });
+  assert.match(dry(), /#8 \(CI running\)/);
+  t.setState((s) => {
+    s.prs[8].isDraft = true;
+  });
+  assert.doesNotMatch(dry(), /run CI again/);
+  t.setState((s) => {
+    s.prs[8].isDraft = false;
+    s.prs[8].headRefOid = t.shaA; // before main was merged in
+    s.runs = { [t.shaA]: [{ status: 'queued', event: 'pull_request' }] };
+  });
+  assert.doesNotMatch(dry(), /run CI again/);
+});
+
+test('waits: one PR, the per-tier table, and a PR that cannot be read', () => {
+  const t = setup();
+  const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
+  t.setState((s) => {
+    Object.assign(s.prs[8], { state: 'MERGED', createdAt: ago(200), mergedAt: ago(10) });
+    s.timelines = {
+      8: [
+        { event: 'committed', committer: { date: ago(100) } },
+        { event: 'commented', created_at: ago(70), body: 'REVIEW VERDICT: APPROVE @ abcdef1' },
+      ],
+    };
+    s.branchRuns = { '8-feature': [{ createdAt: ago(400), updatedAt: ago(5) }, { createdAt: ago(60), updatedAt: ago(40) }] };
+  });
+  let r = t.run('waits', '8');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /#8 \(tier:m\): plan — · review 30m · merge 60m · ci 20m · owner — · runs 1/); // the older run is another PR's
+  r = t.run('waits');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /\| m \| 1 \| — \| 30m \(30m #8\) \| 60m \(60m #8\) \| 20m \(20m #8\) \| — \| 1\.0 \|/);
+  assert.equal(t.run('waits', '7').code, 1); // still open
+  assert.equal(t.run('waits', '--since', 'yesterday').code, 2);
+  t.setState((s) => {
+    s.failOn = ['api --paginate --slurp repos/{owner}/{repo}/issues/8/timeline'];
+  });
+  r = t.run('waits');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /UNCHECKED: #8/);
+});
