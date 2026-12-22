@@ -7,15 +7,19 @@
    - Branch `<issue>-<slug>` from the latest `main`.
    - **M/H:** open a **draft** PR at the first push. **S:** open it **ready**; CI only runs on M/H.
    - Fill the PR template.
-3. **Settle the design before code,** asking the change questions (melon-mode §3) as you choose, not after. Use the glossary's terms, and treat any new or changed term as a checkpoint (step 5). Record each decision in the PR's Decisions as you make it: one line with its basis from the reasoning order (melon-mode §3), and the rejected alternative when it's hard to reverse. One that later work depends on also goes in the decision log: `melon decision add --for <issue>`.
+3. **Settle the design before code,** asking the change questions (melon-mode §3) as you choose, not after. Use the glossary's terms; a new or changed term goes in the glossary in this PR and under Decisions. Record each decision in the PR's Decisions as you make it: one line with its basis from the reasoning order (melon-mode §3), and the rejected alternative when it's hard to reverse. One that later work depends on also goes in the decision log: `melon decision add --for <issue>`.
 4. **H: agree the tests before writing code. M: don't wait for the plan;** build from the acceptance criteria, and cover the reviewer's plan at hand-back (step 8).
    - **H: don't wait for the plan inside your turn,** and never poll `gh` for it. If the orchestrator's prompt doesn't already point you to a posted `TEST PLAN`, end your turn here with one line: `READY FOR PLAN #<n>`. The orchestrator wakes you when it's posted.
    - Read the plan, then reply on the issue: `PLAN AGREED`, or start with `PLAN DIFFERS` and list only the points where you read the issue differently, each with its reason.
    - Agreed: carry on. Differs: end your turn with `WAITING ON PLAN ANSWER #<n>`. One exchange; anything still open is the orchestrator's call, and it wakes you with the result.
-5. **Checkpoint on what you can't settle alone.** End your turn with that list (≤10 lines) when either:
-   - a decision is hard to reverse and the brief didn't settle it: a schema or stored format, a shared contract, a new or changed glossary term, or reversing a recorded decision;
-   - the change would add something to the system the brief didn't name: a new place for state, a new contract, a new data path, an extension point, a product-specific special case, or a pattern the design intent doesn't have;
-   - you need to change anything outside your owned paths.
+5. **Checkpoint on what you can't settle alone.** End your turn with that list (≤10 lines) only when:
+   - a decision is hard to reverse and the brief didn't settle it: a schema or stored format, a shared contract, or reversing a recorded decision;
+   - you need a hotspot, the migration slot or a path that other work in flight holds;
+   - it takes an owner-only action (principle 9).
+
+   **Decide everything else, record it and keep going:**
+   - **Something the brief didn't name** (a new place for state, a data path, an extension point, a product-specific special case, a new pattern): choose by the reasoning order, and write it on the PR's System or Patterns line and under Decisions when you make it. The reviewer and the orchestrator read it there.
+   - **A path outside your owned paths** that this issue needs: run `melon launch <issue> --role builder` for what's in flight now. If no other work owns the path, it isn't a hotspot, and it isn't on a higher tier's floor (`tiers` in `melon.config.json`), make the smallest edit there, push it, and list the path under Decisions. Otherwise it's a checkpoint.
 
    Problems you find elsewhere: file each with `melon finding "<title>" --area <x> --body "<one paragraph>"`, adding `--caused-by <pr>` when `git log`/`git blame` shows a merged PR introduced it; don't fix them. A finding lands `parked`, and the orchestrator decides whether it starts.
 6. **Build milestone by milestone.**
@@ -33,7 +37,7 @@
    - **M/H:** run `melon check --affected` on the committed head, then push. CI on the PR (`melon merge` starts it if nothing has) is the full check and the evidence; don't run `--full` locally. Checks it prints as "left to CI" are CI's, not passes.
    - **S:** run `melon check --record <pr>` on the committed head, which runs the checks for the changed paths and records them in one pass (`--affected --record` is refused).
    - Don't pipe either: its last line is the result. `INCOMPLETE` means a check couldn't run here; that's not a pass, and the record says so (merge runs CI for it). If it still fails after one fix, stop and say what fails and why in State.
-   - Fill in Impact (the change questions, a line each: Idea and System for S, none for a docs-only S change, all of them for M/H) and Acceptance criteria, each with how it was checked. They record decisions already made at your checkpoints; nothing in them should be news. Set State to "ready for gate".
+   - Fill in Impact (the change questions, a line each: Idea and System for S, none for a docs-only S change, all of them for M/H) and Acceptance criteria, each with how it was checked. They record decisions you made while building. Set State to "ready for gate".
    - Run `melon gate <pr>`. The only failures left should be the reviewer's verdict or CI.
    - Final message: ≤10 lines, with the commands you ran, their results, checkpoint items and anything unconfirmed. Don't merge or mark the PR ready.
 9. **Fix rounds** (M: one, H: up to two). Fix what was proven, each fix with a test that fails without it, and answer the rest on the PR. Re-run `melon check --affected` (S: `melon check --record <pr>` again) and let CI run the rest, also when merging `main` brought conflicts in shared code. Update State.

@@ -77,7 +77,7 @@ An agent that ends its turn waiting on something names exactly what it's waiting
 - which checks to run, what to reply on the PR, and the reply's line limit.
 
 ## 4. While they work
-- **Checkpoints:** decide them yourself, using the reasoning order (melon-mode §3). Record the decision on the PR (Decisions). Label consequential, controversial or hard-to-reverse choices `owner-review`.
+- **Checkpoints:** builders stop only for hard-to-reverse decisions, held paths and owner-only actions; the rest they decide and record on the PR. Decide a checkpoint yourself, using the reasoning order (melon-mode §3). Record the decision on the PR (Decisions). Label consequential, controversial or hard-to-reverse choices `owner-review`.
 - **A ruling that widens a builder's paths** updates the issue's Owned paths first, then re-runs `melon launch <n> --role builder --check`. A refusal names who holds each hotspot the wider paths need: hold the ruling until that merges.
 - **Owner-only actions** (money, accounts and keys, legal notices, commercial use, new third parties or new user data): label `needs-owner` and add the exact request under **Needs you** in the owner list (`templates/owner-list.md`). Build the recommended option behind config so review can still go ahead.
 - **The owner list is yours alone:** edit it in place; there are no copies elsewhere. Consequential decisions go under **Review later**. Record each answer where it applies (the work item, the decision log) before moving it to Done.
@@ -88,7 +88,7 @@ An agent that ends its turn waiting on something names exactly what it's waiting
 ## 5. Merge
 At hand-back (State "ready for gate"):
 - **M/H:** send the reviewer the PR number for its verdict. At most **one** fix round for M and two for H; after that, decide, record the basis and label `owner-review`.
-  - **Unnamed system change** in a verdict: it's a checkpoint the builder skipped, so decide it now. Accept it (add the reviewer's System line to the PR's Impact and record the decision) or send it back as a fix round.
+  - **Unnamed system change** in a verdict: the builder added it without recording it, so decide it now. Accept it (add the reviewer's System line to the PR's Impact and record the decision) or send it back as a fix round.
   - **H, safety fact unproven:** the reviewer first asks for a test that proves it (review playbook, What blocks, rule 5). Only when no test can capture the fact, run the `interrogate` skill on the PR. Its verified findings block like any proven finding; when none survive, resume the reviewer to post APPROVE with interrogate's commands as the proof.
   - **Code exists before the plan** (`melon gate --fix` raised the tier, or the PR was in flight when the repo adopted melon-stack): launch a reviewer now. It writes its TEST PLAN from the issue **before** reading the diff, so the plan stays independent, then gives the verdict in the same session; the builder covers missing plan cases in the fix round. Skip the PLAN AGREED round, at H too: agreeing on a plan for code already written is ceremony. For H, post `PLAN AGREED (settled by orchestrator: the code predates the plan)` yourself so the gate sees it. The plan comes late, but it's still written blind.
   - **Adopting with PRs in flight:** S-sized ones need only `melon check --record`; M/H take the bullet above. Tier each by what it changes, not by how far along it is.
