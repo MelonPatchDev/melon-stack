@@ -17,12 +17,15 @@ export function covered(spans, lo, hi) {
   return total;
 }
 
-/** REST timeline events, reduced to { at, kind, body?, label? } in time order. */
+/**
+ * REST timeline events, reduced to { at, kind, body, label, merge } in time order.
+ * `merge`: a commit with several parents (main merged in), which leaves an approval standing.
+ */
 export function events(timeline) {
   const kinds = { committed: 'commit', commented: 'comment', labeled: 'labeled', unlabeled: 'unlabeled' };
   return timeline
     .filter((e) => kinds[e.event])
-    .map((e) => ({ kind: kinds[e.event], at: ms(e.created_at ?? e.committer?.date), body: e.body ?? '', label: e.label?.name }))
+    .map((e) => ({ kind: kinds[e.event], at: ms(e.created_at ?? e.committer?.date), body: e.body ?? '', label: e.label?.name, merge: (e.parents?.length ?? 0) > 1 }))
     .filter((e) => !Number.isNaN(e.at))
     .sort((a, b) => a.at - b.at);
 }
@@ -66,7 +69,10 @@ export function waitsFor({ tier, mergedAt, pr, issues = [], runs = null }) {
   let from = null;
   for (const e of pr) {
     if (e.at > merged) break;
-    if (e.kind === 'commit') from = e.at;
+    if (e.kind === 'commit') {
+      from = e.at;
+      if (!e.merge) approvedAt = null; // new code: the gate wants a new verdict
+    }
     const v = e.kind === 'comment' ? latestVerdict([e]) : null;
     if (!v) continue;
     if (approvedAt === null && from !== null) out.review = (out.review ?? 0) + (e.at - from);
@@ -82,7 +88,7 @@ export function waitsFor({ tier, mergedAt, pr, issues = [], runs = null }) {
     if (runs) {
       const spans = runs.map((r) => [ms(r.createdAt), ms(r.updatedAt)]).filter(([a, b]) => b > readyAt && a < merged);
       out.ciRuns = spans.length;
-      out.ci = covered(spans, readyAt, merged);
+      if (spans.length) out.ci = covered(spans, readyAt, merged);
     }
   }
 

@@ -5,6 +5,7 @@ import { covered, duration, events, waitsFor } from '../lib/waits.mjs';
 
 const at = (min) => new Date(Date.UTC(2026, 0, 1, 0, min)).toISOString();
 const commit = (m) => ({ event: 'committed', committer: { date: at(m) } });
+const mergeMain = (m) => ({ ...commit(m), parents: [{}, {}] });
 const say = (m, body) => ({ event: 'commented', created_at: at(m), body });
 const label = (m, event, name) => ({ event, created_at: at(m), label: { name } });
 const run = (a, b) => ({ createdAt: at(a), updatedAt: at(b) });
@@ -14,7 +15,7 @@ const approve = `REVIEW VERDICT: APPROVE @ ${sha}`;
 const changes = `REVIEW VERDICT: CHANGES @ ${sha} (1 blocking)`;
 
 test('review adds up the rounds; merge runs from the approval, through re-approvals; ci is its CI part', () => {
-  const pr = events([commit(0), commit(10), say(30, changes), commit(50), say(55, approve), commit(70), say(72, approve)]);
+  const pr = events([commit(0), commit(10), say(30, changes), commit(50), say(55, approve), mergeMain(70), say(72, approve)]);
   const w = waitsFor({ tier: 'm', mergedAt: at(100), pr, runs: [run(1, 5), run(60, 68), run(75, 90)] });
   assert.equal(w.review, (20 + 5) * MIN);
   assert.equal(w.merge, 45 * MIN);
@@ -22,6 +23,13 @@ test('review adds up the rounds; merge runs from the approval, through re-approv
   assert.equal(w.ciRuns, 2);
   assert.equal(w.plan, null);
   assert.equal(w.owner, null);
+});
+
+test('code pushed after an approval ends it: the re-review counts, and merge runs from the new approval', () => {
+  const pr = events([commit(0), say(10, approve), commit(200), say(300, approve)]);
+  const w = waitsFor({ tier: 'm', mergedAt: at(310), pr });
+  assert.equal(w.review, 110 * MIN);
+  assert.equal(w.merge, 10 * MIN);
 });
 
 test('CHANGES after an approval restarts the merge wait at the next approval', () => {
@@ -43,7 +51,8 @@ test('S: merge runs from the last recorded pass; no verdict means no review wait
   const pr = events([commit(0), say(5, `MELON CHECK: PASS @ ${sha} (affected: test)`), say(8, `MELON CHECK: FAIL @ ${sha} (x)`)]);
   const w = waitsFor({ tier: 's', mergedAt: at(20), pr, runs: [] });
   assert.equal(w.merge, 15 * MIN);
-  assert.equal(w.ci, 0);
+  assert.equal(w.ciRuns, 0);
+  assert.equal(w.ci, null); // no run is not a fast run
   assert.equal(w.review, null);
 });
 

@@ -14,7 +14,7 @@
    - Agreed: carry on. Differs: end your turn with `WAITING ON PLAN ANSWER #<n>`. One exchange; anything still open is the orchestrator's call, and it wakes you with the result.
 5. **Checkpoint on what you can't settle alone.** End your turn with that list (≤10 lines) only when:
    - a decision is hard to reverse and the brief didn't settle it: a schema or stored format, a shared contract, or reversing a recorded decision;
-   - you need a hotspot or the migration slot that other work in flight holds, or a path that would raise the tier;
+   - you need a hotspot or the migration slot that other work in flight holds, any hotspot outside your owned paths (`melon launch` didn't check it), or a path that would raise the tier;
    - it takes an owner-only action (principle 9).
 
    **Decide everything else, record it and keep going:**

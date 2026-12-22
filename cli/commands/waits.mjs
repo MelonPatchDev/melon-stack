@@ -9,7 +9,7 @@ export const help = `melon waits [<pr>] [--since YYYY-MM-DD] [--until YYYY-MM-DD
   (default: 14 days ago), as the median and the longest per tier.
     plan    H: the first TEST PLAN to PLAN AGREED
     review  the last commit before a verdict to that verdict, added up over the rounds
-    merge   ready to merge (the approval; for S the last recorded passing check) to merged
+    merge   ready to merge (the approval that still stood; for S the last recorded passing check) to merged
     ci      the part of merge with CI running on the PR's branch; "runs" counts those runs, so
             more than one usually means main moved under an approved PR, or CI went red
     owner   time under needs-owner, on the PR or an issue it closes
