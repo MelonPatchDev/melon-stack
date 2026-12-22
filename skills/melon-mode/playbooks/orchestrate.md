@@ -77,7 +77,7 @@ An agent that ends its turn waiting on something names exactly what it's waiting
 - which checks to run, what to reply on the PR, and the reply's line limit.
 
 ## 4. While they work
-- **Checkpoints:** builders stop only for hard-to-reverse decisions, held paths and owner-only actions; the rest they decide and record on the PR. Decide a checkpoint yourself, using the reasoning order (melon-mode §3). Record the decision on the PR (Decisions). Label consequential, controversial or hard-to-reverse choices `owner-review`.
+- **Checkpoints:** builders stop only for hard-to-reverse decisions, hotspots, the migration slot, paths that would raise the tier, and owner-only actions; the rest they decide and record on the PR. Decide a checkpoint yourself, using the reasoning order (melon-mode §3). Record the decision on the PR (Decisions). Label consequential, controversial or hard-to-reverse choices `owner-review`.
 - **A ruling that widens a builder's paths** updates the issue's Owned paths first, then re-runs `melon launch <n> --role builder --check`. A refusal names who holds each hotspot the wider paths need: hold the ruling until that merges.
 - **Owner-only actions** (money, accounts and keys, legal notices, commercial use, new third parties or new user data): label `needs-owner` and add the exact request under **Needs you** in the owner list (`templates/owner-list.md`). Build the recommended option behind config so review can still go ahead.
 - **The owner list is yours alone:** edit it in place; there are no copies elsewhere. Consequential decisions go under **Review later**. Record each answer where it applies (the work item, the decision log) before moving it to Done.

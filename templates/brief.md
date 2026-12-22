@@ -8,7 +8,7 @@ S tier: Goal, Serves, Done check and Owned paths are enough; add other fields on
 **Tier:** tier:<s|m|h>, because <!-- above the lowest eligible tier, the risk the paths don't show; melon launch warns when this only restates paths -->
 **Expected size:** <!-- small | medium | large; medium and large builds commit and push at each milestone -->
 **Depends on:** <!-- #n, #m (closed before this can start), or "none" -->
-**Owned paths:** <!-- globs; other work in flight plans around them. The builder may make a small edit elsewhere when nothing in flight holds the path, and lists it on the PR -->
+**Owned paths:** <!-- globs; they set the scope and what can run in parallel. The builder may make a small edit elsewhere and lists it on the PR; a hotspot or a path that raises the tier is a checkpoint -->
 **Copies of this rule:** <!-- for a change to documented behaviour: every other place the rule is stated (other languages, log texts, docs), each owned here or filed as a follow-up before this starts; "none" if none -->
 **Stop point:** <!-- what not to build here, and the interface or fixture to build against instead -->
 **Hotspots it may touch:** <!-- from melon status; "none" if none -->

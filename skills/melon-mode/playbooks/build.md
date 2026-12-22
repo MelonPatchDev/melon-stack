@@ -14,12 +14,12 @@
    - Agreed: carry on. Differs: end your turn with `WAITING ON PLAN ANSWER #<n>`. One exchange; anything still open is the orchestrator's call, and it wakes you with the result.
 5. **Checkpoint on what you can't settle alone.** End your turn with that list (≤10 lines) only when:
    - a decision is hard to reverse and the brief didn't settle it: a schema or stored format, a shared contract, or reversing a recorded decision;
-   - you need a hotspot, the migration slot or a path that other work in flight holds;
+   - you need a hotspot or the migration slot that other work in flight holds, or a path that would raise the tier;
    - it takes an owner-only action (principle 9).
 
    **Decide everything else, record it and keep going:**
    - **Something the brief didn't name** (a new place for state, a data path, an extension point, a product-specific special case, a new pattern): choose by the reasoning order, and write it on the PR's System or Patterns line and under Decisions when you make it. The reviewer and the orchestrator read it there.
-   - **A path outside your owned paths** that this issue needs: run `melon launch <issue> --role builder` for what's in flight now. If no other work owns the path, it isn't a hotspot, and it isn't on a higher tier's floor (`tiers` in `melon.config.json`), make the smallest edit there, push it, and list the path under Decisions. Otherwise it's a checkpoint.
+   - **A path outside your owned paths** that this issue needs: make the smallest edit there and list the path under Decisions, even if other work in flight owns it (a merge conflict is cheaper than a stop). It's a checkpoint only when the path is a hotspot or on a higher tier's floor (`hotspots` and `tiers` in `melon.config.json`).
 
    Problems you find elsewhere: file each with `melon finding "<title>" --area <x> --body "<one paragraph>"`, adding `--caused-by <pr>` when `git log`/`git blame` shows a merged PR introduced it; don't fix them. A finding lands `parked`, and the orchestrator decides whether it starts.
 6. **Build milestone by milestone.**
