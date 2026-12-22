@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { attribute, collect, countBlocking, encodeProjectDir, forPr, inputEquivalent, period, summarize } from '../lib/ledger.mjs';
+import { attribute, collect, countBlocking, encodeProjectDir, forPr, inputEquivalent, period, readWeight, summarize } from '../lib/ledger.mjs';
 
 const call = (id, u, extra = {}) =>
   JSON.stringify({ type: 'assistant', gitBranch: 'main', timestamp: 't', message: { id, model: 'm', usage: u }, ...extra });
@@ -17,8 +17,20 @@ test('summarize de-duplicates calls by message id and splits cache writes', () =
   assert.equal(s.write1h, 80);
   assert.equal(s.write5m, 120);
   assert.equal(s.peak, 3110);
-  // 20 input + 120*1.25 + 80*2 + 4000*0.1
-  assert.equal(inputEquivalent(s), 20 + 150 + 160 + 400);
+  // 20 input + 120*1.25 + 80*2 + 10 output*5 + 4000*0.1 (a model with no listed read rate)
+  assert.equal(inputEquivalent(s), 20 + 150 + 160 + 50 + 400);
+});
+
+test('cache reads are weighted by the model of each call', () => {
+  for (const [model, w] of [
+    ['claude-opus-5-6', 0.05], ['claude-sonnet-5-5', 0.05], ['claude-opus-5-6[1m]', 0.05], ['us.anthropic.claude-opus-5-6', 0.05],
+    ['claude-fable-5-2', 0.025], ['claude-fable-5', 0.1], ['claude-opus-5', 0.1], ['claude-opus-4-8', 0.1], ['claude-haiku-5-5', 0.1], [undefined, 0.1],
+  ]) assert.equal(readWeight(model), w, model);
+  const on = (id, model, gitBranch) =>
+    JSON.stringify({ type: 'assistant', gitBranch, timestamp: 't', message: { id, model, usage: { input_tokens: 0, cache_read_input_tokens: 1000, output_tokens: 0 } } });
+  const s = { description: '', issues: [], ...summarize([on('a', 'claude-opus-5-6', '12-x'), on('b', 'claude-opus-5', '12-x'), on('c', 'claude-opus-5', 'main')].join('\n')) };
+  assert.equal(inputEquivalent(s), 250);
+  assert.equal(inputEquivalent(forPr([s], { issues: [12], branch: '12-x' })[0]), 150);
 });
 
 test('attribute: subagent descriptions, then branch names', () => {

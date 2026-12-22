@@ -1,6 +1,6 @@
 // melon ledger: what a PR actually cost, from session transcripts, not agents' estimates.
 import { getPr } from '../lib/github.mjs';
-import { collect, countBlocking, fmt, forPr, inputEquivalent, period, totalInputEq } from '../lib/ledger.mjs';
+import { collect, countBlocking, COUNTS, fmt, forPr, inputEquivalent, period, totalInputEq, zero } from '../lib/ledger.mjs';
 import { dirname } from 'node:path';
 import { ghJson, tryRun } from '../lib/sh.mjs';
 import { closedIssues } from '../lib/rules.mjs';
@@ -10,7 +10,7 @@ melon ledger --since YYYY-MM-DD [--until YYYY-MM-DD] [--projects <dir>]
   Sums the token use attributed to the PR's issues: subagents named "builder #<n>" /
   "reviewer #<n>" (any role word plus #n), whole; from any other session, only the calls it made
   on the PR's branch or a branch starting "<n>-". Reports calls, peak context, raw input/cache/output tokens and an input-equivalent
-  total (cache reads 0.1x, 5m cache writes 1.25x, 1h writes 2x), plus review rounds and blocking
+  total (output 5x, 5m cache writes 1.25x, 1h writes 2x, cache reads 0.025x to 0.1x by model), plus review rounds and blocking
   findings from the verdict comments.
   Only sessions run on this machine leave transcripts in ~/.claude/projects; run the ledger
   where the agents ran (cloud sessions keep their own).
@@ -40,9 +40,9 @@ export function ledgerFor(number, config, projectsDir) {
   const transcripts = forPr(collect(transcriptRoot(config), projectsDir), { issues: [...issues], branch: pr.headRefName });
   const byRole = new Map();
   for (const t of transcripts) {
-    const r = byRole.get(t.role) ?? { agents: 0, calls: 0, input: 0, write5m: 0, write1h: 0, read: 0, output: 0, peak: 0 };
+    const r = byRole.get(t.role) ?? { agents: 0, ...zero() };
     r.agents++;
-    for (const k of ['calls', 'input', 'write5m', 'write1h', 'read', 'output']) r[k] += t[k];
+    for (const k of COUNTS) r[k] += t[k];
     r.peak = Math.max(r.peak, t.peak);
     byRole.set(t.role, r);
   }
