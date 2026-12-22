@@ -5,7 +5,7 @@
 ## Phase 1: the test plan (before code)
 1. Read the issue, its brief and comments, and the code it will touch. Pull anything else only where needed.
 2. **H tier: check the design.** Verify each claim the brief makes about the code (`file:line`), and walk the change as each persona to find the edge cases the brief missed. A wrong claim goes at the top of your plan as a blocking question.
-3. Post a comment on the **issue** that starts with `TEST PLAN` (template: `templates/test-plan.md`). It's your reading of the task: ≤25 lines, one line per case:
+3. Post a comment on the **issue** that starts with `TEST PLAN` (template: `templates/test-plan.md`). It's your reading of the task, one line per case, with as many cases as the behaviour needs (M: aim for ≤25 lines, but never drop a case to fit; H: no limit):
    `T<n> · <observable behaviour> · <unit | property | golden | UI> · <why: acceptance criterion / rules § / ground rule>`
    - Cover each acceptance criterion, the edge cases where the behaviour needs a decision, and the failure modes: empty, unknown, missing data, unauthorised.
    - **Formula code:** compute golden values for 2–4 small cases with a throwaway script written from the rules doc, never from the code under change, and put the values and the script's path in the plan. Independence comes from the source, not from doing arithmetic in your head.
