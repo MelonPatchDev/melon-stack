@@ -5,10 +5,18 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-// Input-equivalent weights (Anthropic API list pricing relative to base input): cache reads cost
-// 0.1x, 5-minute cache writes 1.25x, 1-hour cache writes 2x. Subscription usage limits may weight
-// differently; the raw counts are reported alongside.
-export const WEIGHTS = { input: 1, write5m: 1.25, write1h: 2, read: 0.1 };
+// Input-equivalent weights (Anthropic API list pricing relative to the model's own base input):
+// 5-minute cache writes 1.25x, 1-hour cache writes 2x, output 5x, cache reads by model (below).
+// Base prices differ between models, so totals that mix models aren't proportional to dollars.
+// Subscription usage limits may weight differently; the raw counts are reported alongside.
+export const WEIGHTS = { input: 1, write5m: 1.25, write1h: 2, output: 5 };
+
+/** Cache reads relative to base input. A model not listed here gets the standard 0.1x. */
+const READ_WEIGHTS = [
+  [/claude-(?:fable|mythos)-5-[12]\b/, 0.025],
+  [/claude-(?:opus|sonnet)-5-[56]\b/, 0.05],
+];
+export const readWeight = (model) => READ_WEIGHTS.find(([re]) => re.test(model ?? ''))?.[1] ?? 0.1;
 
 /**
  * Claude Code's project directory name for a path: every character other than an ASCII letter or
@@ -19,8 +27,9 @@ export const encodeProjectDir = (path) => path.replace(/[^a-zA-Z0-9]/g, '-');
 // Skills a session ran, by Skill tool call or typed slash command ("/melon-stack:melon-concept").
 const SKILL_USE = /"name":"Skill","input":\{"skill":"(?:[\w-]+:)?([\w-]+)"|<command-name>\/(?:[\w-]+:)?([\w-]+)<\/command-name>/g;
 
-const COUNTS = ['calls', 'input', 'write5m', 'write1h', 'read', 'output'];
-const zero = () => ({ calls: 0, input: 0, write5m: 0, write1h: 0, read: 0, output: 0, peak: 0 });
+// readEq is `read` already weighted, call by call, because one transcript can span models.
+export const COUNTS = ['calls', 'input', 'write5m', 'write1h', 'read', 'readEq', 'output'];
+export const zero = () => ({ ...Object.fromEntries(COUNTS.map((k) => [k, 0])), peak: 0 });
 
 /**
  * Totals for one transcript, plus the same totals per git branch (`byBranch`): a long session
@@ -54,6 +63,7 @@ export function summarize(text) {
       t.write1h += w1h;
       t.write5m += write - w1h;
       t.read += u.cache_read_input_tokens ?? 0;
+      t.readEq += (u.cache_read_input_tokens ?? 0) * readWeight(o.message.model);
       t.output += u.output_tokens ?? 0;
       t.peak = Math.max(t.peak, ctx);
     }
@@ -67,7 +77,7 @@ export function summarize(text) {
 }
 
 export const inputEquivalent = (s) =>
-  Math.round(s.input * WEIGHTS.input + s.write5m * WEIGHTS.write5m + s.write1h * WEIGHTS.write1h + s.read * WEIGHTS.read);
+  Math.round(s.input * WEIGHTS.input + s.write5m * WEIGHTS.write5m + s.write1h * WEIGHTS.write1h + s.output * WEIGHTS.output + s.readEq);
 
 const ROLES = [
   ['builder', /\b(builder|build(?:s|ing)?|fix(?:es|ing)?|implement)/i],
