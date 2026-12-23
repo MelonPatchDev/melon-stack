@@ -26,7 +26,7 @@ function setup(checks = CHECKS) {
   chmodSync(join(bin, 'gh'), 0o755);
   const env = {
     ...process.env,
-    TMPDIR: tmp, // keeps the machine-wide check lock away from real checks
+    MELON_LOCK_DIR: tmp, // keeps the machine-wide check lock away from real checks
     PATH: `${bin}:${process.env.PATH}`,
     GIT_AUTHOR_NAME: 't',
     GIT_AUTHOR_EMAIL: 't@example.com',

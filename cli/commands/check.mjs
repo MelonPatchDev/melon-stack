@@ -1,8 +1,8 @@
 // melon check: run the checks for what changed, keep full logs on disk, print only failures.
 import { spawnSync } from 'node:child_process';
 import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { cpus, loadavg, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { cpus, homedir, loadavg, uptime, userInfo } from 'node:os';
+import { dirname, join } from 'node:path';
 import { comment } from '../lib/github.mjs';
 import { affectedPlan } from '../lib/affected.mjs';
 import { failureExcerpt, selectChecks } from '../lib/rules.mjs';
@@ -13,7 +13,7 @@ export const help = `melon check [--full | --affected] [--only <a,b>] [--skip <a
   main (committed and uncommitted). Full output goes to .melon/logs/<check>.log; only failing
   lines are printed. A check with \`needs\` (a shell probe, e.g. "docker info") that fails here is
   reported as not run, never as a pass. One check runs at a time per user on this machine: a
-  second one waits for the lock (in the temp dir) and says who holds it. The last line is always the result:
+  second one waits for the lock (~/.melon/check.lock) and says who holds it. The last line is always the result:
   "melon check: PASS|FAIL|INCOMPLETE (…)". Don't pipe the output; it's already short.
   --full         run every check
   --affected     the pre-push run for M/H, whose evidence is CI: each selected check with an
@@ -41,7 +41,17 @@ export const help = `melon check [--full | --affected] [--only <a,b>] [--skip <a
 
 // One lock per user, shared by every repo's checks on the machine, so suites don't run at once
 // and time out under each other's load. Holds { pid, repo, started }; stale once the pid is gone.
-const lockPath = () => join(tmpdir(), `melon-check-${process.getuid?.() ?? 'user'}.lock`);
+// In the user's home as the system records it: TMPDIR and HOME can differ between sessions, which
+// would then not see each other's lock, and temp folders get cleaned. MELON_LOCK_DIR moves it (tests).
+export const lockPath = () => join(process.env.MELON_LOCK_DIR || join(userHome(), '.melon'), 'check.lock');
+
+const userHome = () => {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return homedir(); // a user id with no account entry, as in some containers
+  }
+};
 
 const alive = (pid) => {
   try {
@@ -51,6 +61,10 @@ const alive = (pid) => {
     return e.code === 'EPERM';
   }
 };
+
+// The lock outlives a restart, when its pid may belong to something else: one from before the
+// machine started is stale too. The minute allows for a clock corrected since.
+const stale = (holder) => !alive(holder.pid) || Date.parse(holder.started) < Date.now() - uptime() * 1000 - 60_000;
 
 async function acquireLock(repo) {
   const path = lockPath();
@@ -69,7 +83,14 @@ async function acquireLock(repo) {
   // Signal handlers keep node alive past a running check; it then sees the signal and stops.
   process.once('SIGINT', () => process.exit(130));
   process.once('SIGTERM', () => process.exit(143));
-  writeFileSync(mine, JSON.stringify({ pid: process.pid, repo, started: new Date().toISOString() }));
+  // The lock only spares the machine, so a home that can't hold it doesn't stop the checks.
+  const unlocked = (e) => console.log(`! no lock: can't write ${path} (${e.code}); this check may overlap with others`);
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(mine, JSON.stringify({ pid: process.pid, repo, started: new Date().toISOString() }));
+  } catch (e) {
+    return unlocked(e);
+  }
   let announced = false;
   try {
     for (;;) {
@@ -77,13 +98,13 @@ async function acquireLock(repo) {
         linkSync(mine, path); // atomic: the lock appears with its content, or not at all
         break;
       } catch (e) {
-        if (e.code !== 'EEXIST') throw e;
+        if (e.code !== 'EEXIST') return unlocked(e);
       }
       let holder = null;
       try {
         holder = JSON.parse(readFileSync(path, 'utf8'));
       } catch {} // released between our link and our read: just retry
-      if (holder && !alive(holder.pid)) {
+      if (holder && stale(holder)) {
         console.log(`took over the melon check lock of pid ${holder.pid} (${holder.repo}), which is gone`);
         try {
           unlinkSync(path);
