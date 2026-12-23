@@ -2,20 +2,20 @@
 // "origin" holding refs/pull/<n>/head) and a fake `gh` that keeps state in a JSON file.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { encodeProjectDir } from '../lib/ledger.mjs';
 import { causedBy } from '../lib/rules.mjs';
+import { tempDir } from './temp.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const CLI = join(here, '..', 'melon.mjs');
 const FAKE = join(here, 'fake-gh');
 
 function setup() {
-  const tmp = mkdtempSync(join(tmpdir(), 'melon-it-'));
+  const tmp = tempDir('melon-it-');
   const env = {
     ...process.env,
     HOME: tmp, // keeps melon ledger away from the real ~/.claude
@@ -445,7 +445,7 @@ test('focus lists the files that need a deep read', () => {
 });
 
 test('init vendors the CLI without tests and keeps it out of the repo tooling, idempotently', () => {
-  const repo = mkdtempSync(join(tmpdir(), 'melon-init-'));
+  const repo = tempDir('melon-init-');
   execFileSync('git', ['init', '-q', repo]);
   writeFileSync(join(repo, '.prettierignore'), 'dist/'); // no trailing newline
   writeFileSync(join(repo, '.eslintignore'), 'build/\n');
@@ -471,7 +471,7 @@ test('init vendors the CLI without tests and keeps it out of the repo tooling, i
   writeFileSync(join(repo, 'eslint.config.js'), 'export default [{ ignores: ["dist/**", "tools/melon/**"] }];\n');
   assert.doesNotMatch(init().stdout, /ESLint flat config/);
 
-  const plain = mkdtempSync(join(tmpdir(), 'melon-init-plain-'));
+  const plain = tempDir('melon-init-plain-');
   execFileSync('git', ['init', '-q', plain]);
   assert.equal(spawnSync(process.execPath, [CLI, 'init', plain], { encoding: 'utf8' }).status, 0);
   assert.ok(!existsSync(join(plain, '.prettierignore')), 'no Prettier, no .prettierignore');
@@ -964,7 +964,7 @@ test('status --short: open PRs one line each, building items with no PR, the nex
 });
 
 test('init writes a manifest of git blob ids for the copy, and re-running rewrites it', () => {
-  const repo = mkdtempSync(join(tmpdir(), 'melon-init-manifest-'));
+  const repo = tempDir('melon-init-manifest-');
   execFileSync('git', ['init', '-q', repo]);
   const init = () => spawnSync(process.execPath, [CLI, 'init', repo, '--to', 'vendor/melon'], { encoding: 'utf8' });
   const manifest = () => JSON.parse(readFileSync(join(repo, 'vendor/melon/melon-manifest.json'), 'utf8'));
