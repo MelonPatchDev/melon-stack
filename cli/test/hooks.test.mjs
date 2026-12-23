@@ -2,11 +2,11 @@
 // the host's stdin JSON as Claude Code sends it, against a real git repo and the fake `gh`.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { tempDir } from './temp.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(here, '..', '..');
@@ -19,7 +19,7 @@ const issue = (number, labels, body) => ({ number, title: `Issue ${number}`, bod
 const pr = (number, extra) => ({ number, title: `PR ${number}`, body: '', labels: ['tier:s'], headRefName: `${number}-x`, isDraft: false, state: 'OPEN', comments: [], updatedAt: new Date().toISOString(), ...extra });
 
 function setup() {
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'melon-hooks-')));
+  const tmp = realpathSync(tempDir('melon-hooks-'));
   const env = {
     ...process.env,
     HOME: tmp,

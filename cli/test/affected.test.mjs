@@ -1,15 +1,15 @@
 // `--affected` selection: changed files → packages → each check's command.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { affectedPlan, changedPackages, shellWord, workspaceGlobs } from '../lib/affected.mjs';
+import { tempDir } from './temp.mjs';
 
 /** A repo tree from { path: content }; returns its root. */
 function tree(files) {
-  const root = mkdtempSync(join(tmpdir(), 'melon-affected-'));
+  const root = tempDir('melon-affected-');
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
