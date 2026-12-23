@@ -356,6 +356,41 @@ test("merge: M/H refuses a head without the tip of the PR's own base branch", ()
   assert.match(r.out, /^Blocked: couldn't read gone from origin/m);
 });
 
+test("merge: with required CI, an M PR to another branch needs that branch's tip, not main's, and leaves the S count alone", () => {
+  const t = setup();
+  t.g('push', '-q', 'origin', 'origin/main:refs/heads/release');
+  t.g('push', '-q', 'origin', `${t.g('commit-tree', 'origin/main^{tree}', '-p', 'origin/main', '-m', 'main moved')}:refs/heads/main`);
+  t.setState((s) => {
+    Object.assign(s.prs[8], { baseRefName: 'release', isDraft: false, statusCheckRollup: [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SUCCESS' }] });
+  });
+  const count = join(t.work, '.git', 'melon-state.json');
+  writeFileSync(count, JSON.stringify({ sMergesSinceMainCi: 1 }));
+  const r = t.run('merge', '8', '--ledger', 'x');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(t.state().prs[8].state, 'MERGED');
+  assert.equal(JSON.parse(readFileSync(count, 'utf8')).sMergesSinceMainCi, 1, 'its CI did not cover main');
+  assert.ok(!t.calls().some((c) => c.startsWith('workflow run')));
+});
+
+test('merge: an S PR that needs CI must still contain main', () => {
+  const t = setup(); // PR 7 was cut before main moved
+  t.setState((s) => s.prs[7].comments.push({ body: `MELON CHECK: PASS @ ${t.sha7} (changed: unit; not run: db)`, createdAt: '2026-01-02' }));
+  const r = t.run('merge', '7', '--ledger', 'x');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^Blocked: #7 doesn't contain the latest main\./m);
+});
+
+test('merge: a base that moves while merge runs is seen before the merge', () => {
+  const t = mWithoutRequiredCi();
+  const moved = t.g('commit-tree', 'origin/main^{tree}', '-p', 'origin/main', '-m', 'moved');
+  t.setState((s) => {
+    s.prs[8].isDraft = false;
+    s.runs = { [t.shaM]: [{ status: 'completed', conclusion: 'success', event: 'pull_request' }] };
+    s.onCall = { 'run list': `git push -q origin ${moved}:refs/heads/main` };
+  });
+  t.refused(/^Blocked: #8 doesn't contain the latest main\./m);
+});
+
 test('merge: S is unchanged behind main, with its path-selected record', () => {
   const t = setup(); // PR 7 was cut before main moved
   assert.equal(t.run('check', '--record', '7').code, 0);

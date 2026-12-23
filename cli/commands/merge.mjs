@@ -82,7 +82,7 @@ export const help = `melon merge <pr> [--ledger "<text>"] [--dry-run]
   5. Removes the PR's graduated decisions ("D<n> → …" under Decisions) from the decision log
      when it's an issue; a file log is listed for the orchestrator to edit.
   6. After ci.batchAfterSMerges S merges since the last CI that covered main, dispatches CI on
-     main. An M/H merge resets the count, because its CI ran on a head containing main.
+     main. An M/H merge into main resets the count, because its CI ran on a head containing main.
   S: CI runs as for M when the recorded melon check lists checks that couldn't run locally.
   Run it again on a PR that's already merged to finish what an interrupted run skipped: steps
   4–6 run unless the daily log already has the PR's line.
@@ -126,6 +126,17 @@ function unfinishedRuns(config, sha) {
   } catch {
     return [];
   }
+}
+
+const baseOf = (pr, config) => pr.baseRefName || config.mainBranch;
+
+/** Why the head isn't on top of `branch` as origin has it now, with the fix; null when it is. */
+function behind(number, pr, branch, config) {
+  const cwd = config.root;
+  const f = tryRun('git', ['fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd });
+  if (f.status !== 0) return `Blocked: couldn't read ${branch} from origin, the base of #${number} (${f.stderr.split('\n')[0]}). Run again, or change the base: gh pr edit ${number} --base ${config.mainBranch}.`;
+  if (tryRun('git', ['merge-base', '--is-ancestor', `origin/${branch}`, pr.headRefOid], { cwd }).status === 0) return null;
+  return `Blocked: #${number} doesn't contain the latest ${branch}. In its worktree: git merge origin/${branch}, push, then run again.`;
 }
 
 /**
@@ -193,9 +204,10 @@ function afterMerge(number, pr, { tier, ciRan, line, resumed }, config) {
 
   const file = statePath(config);
   const state = readState(file);
-  if (ciRan) {
+  const toMain = baseOf(pr, config) === config.mainBranch;
+  if (ciRan && toMain) {
     state.sMergesSinceMainCi = 0;
-  } else {
+  } else if (tier === 's' || toMain) { // an M/H merge to another branch says nothing about main
     state.sMergesSinceMainCi += 1;
     if (state.sMergesSinceMainCi >= config.ci.batchAfterSMerges) {
       gh(['workflow', 'run', config.ci.workflow, '--ref', config.mainBranch]);
@@ -253,19 +265,12 @@ export function main(args, config) {
   if (args.flags['dry-run']) printStaleAfter(number, config);
   const needsCi = config.ci.requiredFor.includes(tier) || gate.ciNeeded;
 
-  // What was checked must be what lands: the head on top of its base branch's tip. The gate fetched main.
-  for (const branch of new Set([...(needsCi ? [main] : []), ...(tier === 's' ? [] : [pr.baseRefName || main])])) {
-    if (branch !== main) {
-      const f = tryRun('git', ['fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: config.root });
-      if (f.status !== 0) {
-        console.log(`Blocked: couldn't read ${branch} from origin, the base of #${number} (${f.stderr.split('\n')[0]}). Run again, or change the base: gh pr edit ${number} --base ${main}.`);
-        return 1;
-      }
-    }
-    if (tryRun('git', ['merge-base', '--is-ancestor', `origin/${branch}`, pr.headRefOid], { cwd: config.root }).status !== 0) {
-      console.log(`Blocked: #${number} doesn't contain the latest ${branch}. In its worktree: git merge origin/${branch}, push, then run again.`);
-      return 1;
-    }
+  // What was checked must be what lands: the head on top of its base's tip. S that needs CI: of main.
+  const under = tier !== 's' ? baseOf(pr, config) : needsCi ? main : null;
+  const blocked = under && behind(number, pr, under, config);
+  if (blocked) {
+    console.log(blocked);
+    return 1;
   }
   if (tier !== 's' && !needsCi) {
     const full = fullCheckOn(pr, config);
@@ -331,6 +336,12 @@ export function main(args, config) {
     return 0;
   }
 
+  // The base may have moved since: read it again, as late as possible (GitHub pins only the head).
+  const moved = under && behind(number, pr, under, config);
+  if (moved) {
+    console.log(moved);
+    return 1;
+  }
   gh(['pr', 'merge', String(number), '--squash', '--match-head-commit', pr.headRefOid, '--subject', `${pr.title} (#${number})`]);
   console.log(`Merged #${number} (tier:${tier}).`);
   return afterMerge(number, pr, { tier, ciRan: needsCi, line, resumed: false }, config);
