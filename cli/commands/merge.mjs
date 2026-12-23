@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { ciState, comment, getIssue, getPr, listOpenPrs } from '../lib/github.mjs';
-import { causedBy, closedIssues, impactSummary, ledgerLine as bodyLedger, localDate, tierFromLabels } from '../lib/rules.mjs';
+import { causedBy, closedIssues, impactSummary, latestCheck, ledgerLine as bodyLedger, localDate, tierFromLabels } from '../lib/rules.mjs';
 import { gh, ghJson, git, tryRun } from '../lib/sh.mjs';
 import { decisionEntries, graduations, record, removeEntries } from '../lib/records.mjs';
 import { evaluate } from './gate.mjs';
@@ -64,12 +64,15 @@ function graduate(pr, config) {
 
 export const help = `melon merge <pr> [--ledger "<text>"] [--dry-run]
   1. Runs melon gate; stops on any failure.
-  2. M/H: needs a head that contains main and green CI on it. A draft is marked ready (which
-     starts CI) and melon merge exits 3 ("run again when CI finishes"). A red run sends the PR
-     back to draft and exits 1.
+  2. M/H: needs a head that contains the tip of its base branch, and green CI on it. A draft is
+     marked ready (which starts CI) and melon merge exits 3 ("run again when CI finishes"). A red
+     run sends the PR back to draft and exits 1.
      A ready PR with no run on its head (main was merged in) is marked draft and ready again,
      which starts CI; exit 3. While a run of ci.workflow on the head hasn't finished (one the
      PR doesn't list yet, or a dispatched one), it waits instead: exit 3.
+     M/H where ci.requiredFor leaves the tier out: a complete "melon check --full --record <pr>"
+     pass on this exact head, or a passing run of ci.workflow on it. After merging the base
+     branch in, record again.
      S: no PR CI; the recorded melon check stands in.
   3. Squash-merges (title + " (#n)"), pinned to the gated head, and deletes the remote branch
      (a failure there is a warning; the local branch stays for the orchestrator's worktree cleanup).
@@ -122,6 +125,27 @@ function unfinishedRuns(config, sha) {
     return runs.filter((r) => r.status !== 'completed');
   } catch {
     return [];
+  }
+}
+
+/**
+ * Whether the whole suite passed on exactly this commit, for M/H without required CI: a recorded
+ * full check with nothing left out, or the newest run of the CI workflow. A failure recorded after
+ * the pass outweighs it; a partial pass proves too little either way. `found` says what there is.
+ */
+function fullCheckOn(pr, config) {
+  const head = pr.headRefOid;
+  const records = pr.comments.flatMap((c) => latestCheck([c]) ?? []).filter((r) => head.startsWith(r.sha));
+  const complete = (r) => r.result === 'PASS' && /^full:/.test(r.mode) && !/; (not run|skipped):/.test(r.mode);
+  const deciding = records.findLast((r) => r.result === 'FAIL' || complete(r));
+  if (deciding && complete(deciding)) return { ok: true };
+  const last = deciding ?? records.at(-1);
+  const found = last ? `recorded: ${last.result} ${last.mode}` : 'none recorded';
+  try {
+    const runs = ghJson(['run', 'list', '--workflow', config.ci.workflow, '--commit', head, '--json', 'status,conclusion', '--limit', '1']) ?? [];
+    return { ok: runs[0]?.status === 'completed' && runs[0].conclusion === 'success', found };
+  } catch (err) {
+    return { ok: false, found: `${found}; CI not read: ${err.message.split('\n')[0]}` };
   }
 }
 
@@ -229,12 +253,32 @@ export function main(args, config) {
   if (args.flags['dry-run']) printStaleAfter(number, config);
   const needsCi = config.ci.requiredFor.includes(tier) || gate.ciNeeded;
 
-  if (needsCi) {
-    const upToDate = tryRun('git', ['merge-base', '--is-ancestor', `origin/${main}`, pr.headRefOid], { cwd: config.root }).status === 0;
-    if (!upToDate) {
-      console.log(`Blocked: #${number} doesn't contain the latest ${main}. In its worktree: git merge origin/${main}, push, then run again.`);
+  // What was checked must be what lands: the head on top of its base branch's tip. The gate fetched main.
+  for (const branch of new Set([...(needsCi ? [main] : []), ...(tier === 's' ? [] : [pr.baseRefName || main])])) {
+    if (branch !== main) {
+      const f = tryRun('git', ['fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { cwd: config.root });
+      if (f.status !== 0) {
+        console.log(`Blocked: couldn't read ${branch} from origin, the base of #${number} (${f.stderr.split('\n')[0]}). Run again, or change the base: gh pr edit ${number} --base ${main}.`);
+        return 1;
+      }
+    }
+    if (tryRun('git', ['merge-base', '--is-ancestor', `origin/${branch}`, pr.headRefOid], { cwd: config.root }).status !== 0) {
+      console.log(`Blocked: #${number} doesn't contain the latest ${branch}. In its worktree: git merge origin/${branch}, push, then run again.`);
       return 1;
     }
+  }
+  if (tier !== 's' && !needsCi) {
+    const full = fullCheckOn(pr, config);
+    if (!full.ok) {
+      const fix = config.checks.length
+        ? `In its worktree: melon check --full --record ${number}, then run again.`
+        : 'melon.config.json has no checks to run: add them, or get CI to pass on this head.';
+      console.log(`Blocked: no full check for #${number} at ${pr.headRefOid.slice(0, 9)} (${full.found}). ${fix}`);
+      return 1;
+    }
+  }
+
+  if (needsCi) {
     if (pr.isDraft) {
       if (args.flags['dry-run']) {
         console.log(`Dry run: would mark #${number} ready (starts CI) and wait.`);

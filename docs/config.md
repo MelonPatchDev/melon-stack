@@ -28,7 +28,7 @@ Lives at the target repo's root. Every field is optional except where a command 
 | `pr.changeQuestions` | S: `Idea`, `System`; M and H: `Idea`, `System`, `Patterns`, `Long term` | gate, status | bold labels each tier must answer in the PR (a placeholder comment counts as blank); `melon status` prints each open PR's `System` line |
 | `todo.pattern`, `todo.ignore` | TODO without `#n`; `**/*.md` | gate | regex applied to added lines; globs to skip |
 | `ci.workflow` | `ci.yml` | merge | the CI workflow: dispatched on main per S batch; merge waits while a run of it on a PR's head is unfinished |
-| `ci.requiredFor` | `["m", "h"]` | merge | tiers that need green PR CI |
+| `ci.requiredFor` | `["m", "h"]` | merge | tiers that need green PR CI. An M or H tier left out needs a complete `melon check --full --record <pr>` pass on the exact head instead, or a passing run of `ci.workflow` on it |
 | `ci.batchAfterSMerges` | `3` | merge | dispatch CI on main after this many S merges |
 | `records.<name>` | GitHub (below) | merge, status, labels, records | where each record lives: `{ "kind": "github-issues" }`, `{ "kind": "github-issue", "label": "…" }` or `{ "kind": "file", "path": "…" }`. Other kinds are valid config but fail when a command needs them. |
 | `batch.minIssues`, `batch.labels` | `3`; `found-by-agent`, `bug` | batch | when an area is ready to batch, and which issues are candidates |
@@ -57,7 +57,7 @@ Override only what differs, for example `"records": { "ownerList": { "label": "o
 ## Markers the CLI reads
 | Marker (first line of a comment) | Posted by | Read by |
 |---|---|---|
-| `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>])` | `melon check --record` | gate (S tier; `not run` means merge runs CI) |
+| `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>])` | `melon check --record` | gate (S tier; `not run` means merge runs CI); merge (M/H without required CI: mode `full`, nothing `not run` or `skipped`, at the exact head) |
 | `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>][; skipped: <checks>])`, mode `only` with `--only` | `melon check --record` with `--only`/`--skip` | gate (S tier; `skipped` counts as `not run`: merge runs CI) |
 | `MELON CHECK: FAIL @ <sha> (<mode>: <checks>; failed: <checks>[; not run: …][; skipped: …])`, then an indented excerpt only with `check.recordExcerpt: true` | `melon check --record` on a failure, clean tree only | gate (S tier): never accepted; a later PASS at the head replaces it |
 | `TEST PLAN` | reviewer, on the issue or PR | gate (M/H) |
