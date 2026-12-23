@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { attribute, collect, countBlocking, encodeProjectDir, forPr, inputEquivalent, period, readWeight, summarize } from '../lib/ledger.mjs';
+import { tempDir } from './temp.mjs';
 
 const call = (id, u, extra = {}) =>
   JSON.stringify({ type: 'assistant', gitBranch: 'main', timestamp: 't', message: { id, model: 'm', usage: u }, ...extra });
@@ -50,7 +50,7 @@ test('attribute: subagent descriptions, then branch names', () => {
 });
 
 test('collect finds sessions and subagents for the repo and its worktrees only', () => {
-  const root = mkdtempSync(join(tmpdir(), 'ledger-'));
+  const root = tempDir('ledger-');
   const repo = '/home/u/dev/app';
   const u = { input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 };
   const mk = (dir, file, lines) => {
@@ -70,7 +70,7 @@ test('encodeProjectDir matches Claude Code: every non-alphanumeric becomes "-"',
   assert.equal(encodeProjectDir('/Volumes/2tb_crucial_p510/dev/melon-stack'), '-Volumes-2tb-crucial-p510-dev-melon-stack');
   assert.equal(encodeProjectDir('/Users/a/My Repo/.claude/worktrees/x'), '-Users-a-My-Repo--claude-worktrees-x');
   // Literal folder names, as Claude Code writes them, for a repo path with "_" and "."
-  const root = mkdtempSync(join(tmpdir(), 'ledger-'));
+  const root = tempDir('ledger-');
   const u = { input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 };
   mkdirSync(join(root, '-Volumes-2tb-ssd-my-app'), { recursive: true });
   writeFileSync(join(root, '-Volumes-2tb-ssd-my-app', 's1.jsonl'), call('x', u, { gitBranch: '12-fix' }));
