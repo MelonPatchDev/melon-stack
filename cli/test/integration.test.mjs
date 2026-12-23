@@ -254,6 +254,151 @@ test('M tier: settled plan + approval through a merge commit; draft â†’ ready â†
   assert.equal(t.state().prs[8].state, 'MERGED');
 });
 
+/** PR 8 (M, approved) checked out in a repo whose ci.requiredFor leaves its tier out. */
+function mWithoutRequiredCi() {
+  const t = setup();
+  t.g('checkout', '-q', '8-feature');
+  const file = join(dirname(t.work), 'config.json');
+  const cfg = JSON.parse(readFileSync(join(t.work, 'melon.config.json'), 'utf8'));
+  cfg.ci.requiredFor = [];
+  writeFileSync(file, JSON.stringify(cfg));
+  // Not a change of the PR's own, so the tree stays clean for --record.
+  t.g('update-index', '--skip-worktree', 'melon.config.json');
+  writeFileSync(join(t.work, 'melon.config.json'), readFileSync(file));
+  const record = (body) => t.setState((s) => s.prs[8].comments.push({ body, createdAt: '2026-01-02' }));
+  const refused = (re) => {
+    const before = t.calls().length;
+    const r = t.run('merge', '8', '--ledger', 'x');
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, re);
+    assert.equal(t.state().prs[8].state, 'OPEN');
+    assert.ok(!t.calls().slice(before).some((c) => /^(pr (ready|merge|comment)|workflow run)/.test(c)), 'nothing written');
+  };
+  return { ...t, record, refused };
+}
+
+test('merge: M/H where CI is not required needs a full check recorded for the head', () => {
+  const t = mWithoutRequiredCi();
+  const fix = /In its worktree: melon check --full --record 8, then run again\./;
+  t.refused(/^Blocked: no full check for #8 at \w{9} \(none recorded\)\./m);
+  t.refused(fix);
+
+  // The path-selected run proves less than the full one.
+  let r = t.run('check', '--record', '8');
+  assert.equal(r.code, 0, r.out);
+  t.refused(/\(recorded: PASS changed: unit\)/);
+  t.record(`MELON CHECK: PASS @ ${t.shaM} (full: unit; not run: db)`);
+  t.refused(/\(recorded: PASS full: unit; not run: db\)/);
+  t.record(`MELON CHECK: PASS @ ${t.shaM} (full: unit; skipped: e2e)`);
+  t.refused(/\(recorded: PASS full: unit; skipped: e2e\)/);
+
+  r = t.run('check', '--full', '--record', '8');
+  assert.equal(r.code, 0, r.out);
+  assert.match(t.state().prs[8].comments.at(-1).body, new RegExp(`^MELON CHECK: PASS @ ${t.shaM} \\(full: unit\\)`));
+  // A later failure on the same head outweighs it; a later partial pass takes nothing away.
+  t.record(`MELON CHECK: FAIL @ ${t.shaM} (changed: unit; failed: unit)`);
+  t.refused(/\(recorded: FAIL changed: unit; failed: unit\)/);
+  t.record(`MELON CHECK: PASS @ ${t.shaM} (full: unit)`);
+  t.record(`MELON CHECK: PASS @ ${t.shaM} (changed: unit)`);
+  r = t.run('merge', '8', '--ledger', 'x');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(t.state().prs[8].state, 'MERGED');
+});
+
+test('merge: a full check recorded before main was merged in is not for this head', () => {
+  const t = mWithoutRequiredCi();
+  t.record(`MELON CHECK: PASS @ ${t.shaA} (full: unit)`); // covers() would accept it: only a merge since
+  t.refused(/no full check for #8 at \w{9} \(none recorded\)/);
+});
+
+test('merge: a passing CI run on the head stands in for the recorded full check', () => {
+  const t = mWithoutRequiredCi();
+  const runs = (...list) => t.setState((s) => {
+    s.runs = { [t.shaM]: list };
+  });
+  runs({ status: 'completed', conclusion: 'failure', event: 'pull_request' }, { status: 'completed', conclusion: 'success', event: 'pull_request' });
+  t.refused(/no full check for #8/); // the newest run counts
+  runs({ status: 'completed', conclusion: 'skipped', event: 'pull_request' });
+  t.refused(/no full check for #8/);
+  runs({ status: 'completed', conclusion: 'success', event: 'pull_request' });
+  t.setState((s) => {
+    s.failOn = ['run list'];
+  });
+  t.refused(/CI not read/);
+  t.setState((s) => {
+    s.failOn = [];
+  });
+  const r = t.run('merge', '8', '--ledger', 'x');
+  assert.equal(r.code, 0, r.out);
+});
+
+test('merge: M/H refuses a head without the tip of main, also where CI is not required', () => {
+  const t = mWithoutRequiredCi();
+  t.record(`MELON CHECK: PASS @ ${t.shaM} (full: unit)`);
+  t.g('push', '-q', 'origin', `${t.g('commit-tree', 'origin/main^{tree}', '-p', 'origin/main', '-m', 'moved')}:refs/heads/main`);
+  t.refused(/^Blocked: #8 doesn't contain the latest main\. In its worktree: git merge origin\/main, push, then run again\.$/m);
+});
+
+test("merge: M/H refuses a head without the tip of the PR's own base branch", () => {
+  const t = setup(); // CI required here: the rule holds with it too
+  t.g('push', '-q', 'origin', `${t.g('commit-tree', 'origin/main^{tree}', '-p', 'origin/main', '-m', 'release work')}:refs/heads/release`);
+  t.setState((s) => {
+    Object.assign(s.prs[8], { baseRefName: 'release', isDraft: false, statusCheckRollup: [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SUCCESS' }] });
+  });
+  let r = t.run('merge', '8', '--ledger', 'x');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^Blocked: #8 doesn't contain the latest release\. In its worktree: git merge origin\/release, push, then run again\.$/m);
+  t.setState((s) => {
+    s.prs[8].baseRefName = 'gone';
+  });
+  r = t.run('merge', '8', '--ledger', 'x');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^Blocked: couldn't read gone from origin/m);
+});
+
+test("merge: with required CI, an M PR to another branch needs that branch's tip, not main's, and leaves the S count alone", () => {
+  const t = setup();
+  t.g('push', '-q', 'origin', 'origin/main:refs/heads/release');
+  t.g('push', '-q', 'origin', `${t.g('commit-tree', 'origin/main^{tree}', '-p', 'origin/main', '-m', 'main moved')}:refs/heads/main`);
+  t.setState((s) => {
+    Object.assign(s.prs[8], { baseRefName: 'release', isDraft: false, statusCheckRollup: [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SUCCESS' }] });
+  });
+  const count = join(t.work, '.git', 'melon-state.json');
+  writeFileSync(count, JSON.stringify({ sMergesSinceMainCi: 1 }));
+  const r = t.run('merge', '8', '--ledger', 'x');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(t.state().prs[8].state, 'MERGED');
+  assert.equal(JSON.parse(readFileSync(count, 'utf8')).sMergesSinceMainCi, 1, 'its CI did not cover main');
+  assert.ok(!t.calls().some((c) => c.startsWith('workflow run')));
+});
+
+test('merge: an S PR that needs CI must still contain main', () => {
+  const t = setup(); // PR 7 was cut before main moved
+  t.setState((s) => s.prs[7].comments.push({ body: `MELON CHECK: PASS @ ${t.sha7} (changed: unit; not run: db)`, createdAt: '2026-01-02' }));
+  const r = t.run('merge', '7', '--ledger', 'x');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^Blocked: #7 doesn't contain the latest main\./m);
+});
+
+test('merge: a base that moves while merge runs is seen before the merge', () => {
+  const t = mWithoutRequiredCi();
+  const moved = t.g('commit-tree', 'origin/main^{tree}', '-p', 'origin/main', '-m', 'moved');
+  t.setState((s) => {
+    s.prs[8].isDraft = false;
+    s.runs = { [t.shaM]: [{ status: 'completed', conclusion: 'success', event: 'pull_request' }] };
+    s.onCall = { 'run list': `git push -q origin ${moved}:refs/heads/main` };
+  });
+  t.refused(/^Blocked: #8 doesn't contain the latest main\./m);
+});
+
+test('merge: S is unchanged behind main, with its path-selected record', () => {
+  const t = setup(); // PR 7 was cut before main moved
+  assert.equal(t.run('check', '--record', '7').code, 0);
+  const r = t.run('merge', '7', '--ledger', 'x');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(t.state().prs[7].state, 'MERGED');
+});
+
 test('M tier: a new non-merge commit after the approval needs a new verdict', () => {
   const t = setup();
   t.setState((s) => {

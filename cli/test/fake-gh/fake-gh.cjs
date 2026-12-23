@@ -28,6 +28,11 @@ const now = () => new Date(Date.now() + (state.tick = (state.tick ?? 0) + 1) * 1
 const failing = (state.failOn ?? []).find((prefix) => argv.join(' ').startsWith(prefix));
 if (failing) fail(`error connecting to api.github.com (fake: ${failing})\nsecond line`);
 
+// onCall: { <prefix>: <shell command> }, run before answering: something that happens meanwhile.
+for (const [prefix, command] of Object.entries(state.onCall ?? {})) {
+  if (argv.join(' ').startsWith(prefix)) require('node:child_process').execSync(command);
+}
+
 const [group, cmd, num] = argv;
 const pr = () => state.prs[num] ?? fail(`no PR ${num}`);
 const issue = () => state.issues[num] ?? fail(`no issue ${num}`);
