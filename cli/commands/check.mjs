@@ -1,12 +1,12 @@
 // melon check: run the checks for what changed, keep full logs on disk, print only failures.
 import { spawnSync } from 'node:child_process';
 import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { cpus, homedir, loadavg, uptime, userInfo } from 'node:os';
+import { cpus, homedir, loadavg, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { comment } from '../lib/github.mjs';
 import { affectedPlan } from '../lib/affected.mjs';
 import { failureExcerpt, selectChecks } from '../lib/rules.mjs';
-import { git, tryRun } from '../lib/sh.mjs';
+import { git, run, tryRun } from '../lib/sh.mjs';
 
 export const help = `melon check [--full | --affected] [--only <a,b>] [--skip <a,b>] [--keep-going] [--record <pr>] [--list] [--no-lock]
   Runs the configured checks whose paths match the files changed since the merge base with
@@ -40,7 +40,7 @@ export const help = `melon check [--full | --affected] [--only <a,b>] [--skip <a
   --no-lock      don't wait for, or take, the machine-wide lock`;
 
 // One lock per user, shared by every repo's checks on the machine, so suites don't run at once
-// and time out under each other's load. Holds { pid, repo, started }; stale once the pid is gone.
+// and time out under each other's load. Holds { pid, repo, started, boot }; stale once the pid is gone.
 // In the user's home as the system records it: TMPDIR and HOME can differ between sessions, which
 // would then not see each other's lock, and temp folders get cleaned. MELON_LOCK_DIR moves it (tests).
 export const lockPath = () => join(process.env.MELON_LOCK_DIR || join(userHome(), '.melon'), 'check.lock');
@@ -62,11 +62,67 @@ const alive = (pid) => {
   }
 };
 
-// The lock outlives a restart, when its pid may belong to something else: one from before the
-// machine started is stale too. The minute allows for a clock corrected since.
-const stale = (holder) => !alive(holder.pid) || Date.parse(holder.started) < Date.now() - uptime() * 1000 - 60_000;
+/**
+ * Which start of the machine this is, or null where the system doesn't say. The lock outlives a
+ * restart, when its pid may belong to something else. Clocks can't tell: they get set.
+ */
+export function bootId() {
+  try {
+    if (process.platform === 'linux') return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || null;
+    if (process.platform === 'darwin') return run('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid']) || null;
+  } catch {}
+  return null;
+}
+
+/** The lock's holder; null when there's no lock, {} when the file names nobody (empty, cut short). */
+function readLock(path) {
+  try {
+    const holder = JSON.parse(readFileSync(path, 'utf8'));
+    return holder?.pid > 0 ? holder : {};
+  } catch (e) {
+    return e.code === 'ENOENT' ? null : {};
+  }
+}
+
+/** What to say when taking over from this holder, or null while it may be running. */
+function deadHolder(holder, path, boot) {
+  if (!holder.pid) return `took over the melon check lock ${path}, which names no holder`;
+  const who = `took over the melon check lock of pid ${holder.pid} (${holder.repo})`;
+  if (!alive(holder.pid)) return `${who}, which is gone`;
+  return holder.boot && boot && holder.boot !== boot ? `${who}, from before the machine restarted` : null;
+}
+
+/**
+ * Removes a dead holder's lock. Several waiters can see the same one, and a slow one would remove
+ * the lock a faster one has just taken: so one at a time, under a second link, reading it again.
+ * False when another process has that link. One killed right here leaves it behind; it isn't
+ * cleared by guessing, which would be the same race again.
+ */
+function removeDead(path, mine, boot) {
+  const guard = `${path}.takeover`;
+  try {
+    linkSync(mine, guard);
+  } catch (e) {
+    if (e.code === 'EEXIST') return false;
+    throw e;
+  }
+  let said = null;
+  try {
+    const holder = readLock(path);
+    said = holder && deadHolder(holder, path, boot);
+    if (said) unlinkSync(path);
+  } finally {
+    unlinkSync(guard);
+  }
+  if (said) console.log(said);
+  return true;
+}
+
+// Tries in a row (half a second apart) before a file that names no holder, or a guard that stays, counts.
+const TRIES = 5;
 
 async function acquireLock(repo) {
+  const boot = bootId();
   const path = lockPath();
   const mine = `${path}.${process.pid}`;
   // Installed before the lock can appear: a signal that finds no handler takes the default
@@ -87,11 +143,13 @@ async function acquireLock(repo) {
   const unlocked = (e) => console.log(`! no lock: can't write ${path} (${e.code}); this check may overlap with others`);
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(mine, JSON.stringify({ pid: process.pid, repo, started: new Date().toISOString() }));
+    writeFileSync(mine, JSON.stringify({ pid: process.pid, repo, started: new Date().toISOString(), boot }));
   } catch (e) {
     return unlocked(e);
   }
   let announced = false;
+  let nameless = 0;
+  let guarded = 0;
   try {
     for (;;) {
       try {
@@ -100,18 +158,20 @@ async function acquireLock(repo) {
       } catch (e) {
         if (e.code !== 'EEXIST') return unlocked(e);
       }
-      let holder = null;
-      try {
-        holder = JSON.parse(readFileSync(path, 'utf8'));
-      } catch {} // released between our link and our read: just retry
-      if (holder && stale(holder)) {
-        console.log(`took over the melon check lock of pid ${holder.pid} (${holder.repo}), which is gone`);
+      const holder = readLock(path); // null: released since our link, so just retry
+      nameless = holder && !holder.pid ? nameless + 1 : 0;
+      if (holder && deadHolder(holder, path, boot) && (holder.pid || nameless >= TRIES)) {
         try {
-          unlinkSync(path);
-        } catch {}
-        continue;
+          if (removeDead(path, mine, boot)) continue;
+        } catch (e) {
+          return unlocked(e);
+        }
+        guarded += 1;
+        if (guarded === TRIES) console.log(`waiting: a take-over of the melon check lock was cut short. If no melon check is running, delete ${path}.takeover`);
+      } else {
+        guarded = 0;
       }
-      if (holder && !announced) {
+      if (holder?.pid && !announced && !guarded) {
         console.log(`waiting for melon check in ${holder.repo} (pid ${holder.pid}, since ${holder.started})`);
         announced = true;
       }

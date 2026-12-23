@@ -2,7 +2,7 @@
 // "origin" holding refs/pull/<n>/head) and a fake `gh` that keeps state in a JSON file.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -976,8 +976,8 @@ test('gate: a vendored copy without a manifest counts as before', () => {
 });
 
 // The machine-wide check lock lives in the user's home; setup() points MELON_LOCK_DIR at the test's own dir.
-const { uptime, userInfo } = await import('node:os');
-const { lockPath } = await import('../commands/check.mjs');
+const { userInfo } = await import('node:os');
+const { bootId, lockPath } = await import('../commands/check.mjs');
 const checkLock = (t) => join(dirname(t.work), 'check.lock');
 const lockEnv = (t) => ({ ...process.env, MELON_LOCK_DIR: dirname(t.work) });
 const waitFor = async (cond) => {
@@ -1024,14 +1024,64 @@ test('check: a lock left by a dead process is taken over', () => {
   assert.equal(existsSync(checkLock(t)), false);
 });
 
-test('check: a lock from before this machine started is taken over, whatever runs under its pid now', () => {
+test('check: a lock from before the machine restarted is taken over, whatever runs under its pid now', { skip: bootId() ? false : 'no boot id here' }, () => {
   const t = setup();
-  const started = new Date(Date.now() - uptime() * 1000 - 3_600_000).toISOString();
-  writeFileSync(checkLock(t), JSON.stringify({ pid: process.pid, repo: '/elsewhere', started }));
+  writeFileSync(checkLock(t), JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: new Date().toISOString(), boot: 'an-earlier-boot' }));
   const r = t.run('check');
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, new RegExp(`took over the melon check lock of pid ${process.pid} \\(/elsewhere\\), which is gone`));
+  assert.match(r.out, new RegExp(`took over the melon check lock of pid ${process.pid} \\(/elsewhere\\), from before the machine restarted`));
   assert.equal(existsSync(checkLock(t)), false);
+});
+
+test('check: a lock file that names no holder is named and taken over', () => {
+  const t = setup();
+  for (const content of ['', '{"pid":', 'null']) {
+    writeFileSync(checkLock(t), content);
+    const r = t.run('check');
+    assert.equal(r.code, 0, r.out);
+    assert.ok(r.out.includes(`took over the melon check lock ${checkLock(t)}, which names no holder`), r.out);
+    assert.equal(existsSync(checkLock(t)), false);
+  }
+});
+
+/** Starts `melon check` without waiting for it: its output so far, and its end. */
+async function startCheck(t) {
+  const { spawn } = await import('node:child_process');
+  const c = { out: '' };
+  const p = spawn(process.execPath, [CLI, 'check'], { cwd: t.work, env: lockEnv(t) });
+  p.stdout.on('data', (d) => (c.out += d));
+  c.done = new Promise((res) => p.on('exit', res));
+  return c;
+}
+
+test('check: of several waiters on one dead holder, one at a time gets the lock', async () => {
+  const t = setup();
+  const [inside, overlap] = ['inside', 'overlap'].map((f) => join(dirname(t.work), f));
+  withConfig(t, (cfg) => {
+    cfg.checks = [{ name: 'unit', run: `mkdir ${inside} || echo x >> ${overlap}; sleep 0.15; rmdir ${inside}; true` }];
+  });
+  // The fault is a race: without the guard, about three rounds in four overlap.
+  for (let round = 0; round < 4; round++) {
+    writeFileSync(checkLock(t), JSON.stringify({ pid: spawnSync('true').pid, repo: '/elsewhere', started: '2026-01-01T00:00:00.000Z' }));
+    const waiters = await Promise.all(Array.from({ length: 6 }, () => startCheck(t)));
+    for (const w of waiters) assert.equal(await w.done, 0, w.out);
+    assert.equal(existsSync(overlap), false, `round ${round}: two checks ran at once`);
+    assert.equal(waiters.filter((w) => w.out.includes('took over')).length, 1);
+  }
+  assert.deepEqual(readdirSync(dirname(t.work)).filter((f) => f.startsWith('check.lock')), []);
+});
+
+test('check: a take-over cut short is named and waited for, not guessed at', async () => {
+  const t = setup();
+  writeFileSync(checkLock(t), JSON.stringify({ pid: spawnSync('true').pid, repo: '/elsewhere', started: '2026-01-01T00:00:00.000Z' }));
+  const guard = `${checkLock(t)}.takeover`;
+  writeFileSync(guard, '');
+  const c = await startCheck(t);
+  await waitFor(() => c.out.includes(`If no melon check is running, delete ${guard}`));
+  assert.equal(existsSync(guard), true);
+  rmSync(guard);
+  assert.equal(await c.done, 0, c.out);
+  assert.match(c.out, /took over .* which is gone/);
 });
 
 test("check: the lock is in the user's home by default, whatever TMPDIR and HOME say", () => {
@@ -1087,7 +1137,7 @@ test('check: the lock is released on failure and on interrupt; --no-lock skips i
   assert.ok(Date.now() - at < 5000, 'stopped at the interrupt');
   assert.equal(existsSync(checkLock(t)), false, 'released on interrupt');
 
-  writeFileSync(checkLock(t), JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: new Date().toISOString() }));
+  writeFileSync(checkLock(t), JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: '2026-01-01T00:00:00.000Z' }));
   withConfig(t, (cfg) => {
     cfg.checks = [{ name: 'unit', run: 'echo ok' }];
   });
@@ -1097,7 +1147,8 @@ test('check: the lock is released on failure and on interrupt; --no-lock skips i
 test('check: an interrupt while waiting for the lock leaves the holder\'s lock and no temp file', async () => {
   const { spawn } = await import('node:child_process');
   const t = setup();
-  const held = JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: new Date().toISOString() });
+  // From this boot, and older by the clock than the machine's start: a clock set forward looks like that.
+  const held = JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: '2026-01-01T00:00:00.000Z', boot: bootId() });
   writeFileSync(checkLock(t), held);
   const p = spawn(process.execPath, [CLI, 'check'], { cwd: t.work, env: lockEnv(t) });
   let out = '';
@@ -1377,7 +1428,7 @@ test('check: a check name with , ; ( ) or a line break exits 2 before anything e
       ];
     });
     // Held lock (this live process) and a dirty tree: neither is reached.
-    writeFileSync(checkLock(t), JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: new Date().toISOString() }));
+    writeFileSync(checkLock(t), JSON.stringify({ pid: process.pid, repo: '/elsewhere', started: '2026-01-01T00:00:00.000Z' }));
     writeFileSync(join(t.work, 'src', 'dirty.js'), 'x\n');
     for (const args of [[], ['--list'], ['--only', 'unit'], ['--full'], ['--full', '--record', '7']]) {
       const r = t.run('check', ...args);
