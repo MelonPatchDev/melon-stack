@@ -1,11 +1,11 @@
 // `melon check --affected` end to end: a two-package repo with an origin, one package changed.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { tempDir } from './temp.mjs';
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'melon.mjs');
 
@@ -18,7 +18,7 @@ const CHECKS = [
 ];
 
 function setup(checks = CHECKS) {
-  const tmp = mkdtempSync(join(tmpdir(), 'melon-affected-it-'));
+  const tmp = tempDir('melon-affected-it-');
   // A gh that only leaves a mark: nothing here may reach GitHub.
   const bin = join(tmp, 'bin');
   mkdirSync(bin);

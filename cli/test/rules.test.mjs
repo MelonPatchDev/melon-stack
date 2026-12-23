@@ -29,9 +29,9 @@ import {
 } from '../lib/rules.mjs';
 import { parseArgs } from '../melon.mjs';
 import { DEFAULTS, loadConfig } from '../lib/config.mjs';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tempDir } from './temp.mjs';
 
 test('globs: ** spans directories, * stays in one segment, {a,b} alternates', () => {
   assert.ok(matchesAny('packages/db/src/schema.ts', ['packages/db/**']));
@@ -139,7 +139,7 @@ test('tiers.nonLogic: a repo value replaces the default; [] gives the old tiers;
   assert.equal(requiredTier([mod('packages/contracts/schema.json')], { ...nl, nonLogic: noJson }).tier, 'm');
   assert.equal(requiredTier([mod('packages/contracts/README.md')], { ...nl, nonLogic: [] }).tier, 'm');
   assert.equal(requiredTier([mod('packages/analytics/test/x.test.ts')], { ...nl, nonLogic: [] }).tier, 'h');
-  const dir = mkdtempSync(join(tmpdir(), 'melon-nonlogic-'));
+  const dir = tempDir('melon-nonlogic-');
   writeFileSync(join(dir, 'melon.config.json'), JSON.stringify({ tiers: { m: ['src/**'] } }));
   assert.deepEqual(loadConfig(dir).tiers.nonLogic, DEFAULTS.tiers.nonLogic);
   writeFileSync(join(dir, 'melon.config.json'), JSON.stringify({ tiers: { nonLogic: ['docs/**'] } }));
