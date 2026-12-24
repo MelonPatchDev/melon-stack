@@ -149,7 +149,7 @@ function fullCheckOn(pr, config) {
   const records = pr.comments.flatMap((c) => latestCheck([c]) ?? []).filter((r) => head.startsWith(r.sha));
   const complete = (r) => r.result === 'PASS' && /^full:/.test(r.mode) && !/; (not run|skipped):/.test(r.mode);
   const deciding = records.findLast((r) => r.result === 'FAIL' || complete(r));
-  if (deciding && complete(deciding)) return { ok: true };
+  if (deciding && complete(deciding)) return { ok: true, skippedTests: /skipped tests: ([^;)]+)/.exec(deciding.mode)?.[1] };
   const last = deciding ?? records.at(-1);
   const found = last ? `recorded: ${last.result} ${last.mode}` : 'none recorded';
   try {
@@ -281,6 +281,7 @@ export function main(args, config) {
       console.log(`Blocked: no full check for #${number} at ${pr.headRefOid.slice(0, 9)} (${full.found}). ${fix}`);
       return 1;
     }
+    if (full.skippedTests) console.log(`! in the recorded full check, tests skipped themselves: ${full.skippedTests}`);
   }
 
   if (needsCi) {
