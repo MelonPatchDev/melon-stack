@@ -10,7 +10,8 @@ import { ghJson } from '../lib/sh.mjs';
 export const help = `melon status [--no-slots]
   In-flight PRs (tier, draft/ready, hotspots held, migration, stale), then work items:
   ready to start (every "Depends on: #n" closed), waiting on dependencies, building, blocked,
-  needs-owner, and open issues with no tier. Each ready item shows what it unlocks.
+  needs-owner, and open issues with no tier. Each ready item shows what it unlocks,
+  and an item waiting on a needs-owner one says so: owner input shouldn't hold other work.
   An item whose brief's "Owned paths:" fall under a higher tier than its label is flagged WARN.
   Ready items are listed in the order the direction record first mentions them; ready items it
   doesn't mention yet are listed apart, for the orchestrator to place.
@@ -167,6 +168,11 @@ export function main(args, config) {
   }
 
   const { ready, waiting, unlocks } = readiness(tracked);
+  const ownerHeld = new Set(tracked.filter((i) => i.labels.includes('needs-owner')).map((i) => i.number));
+  const onOwner = (on) => {
+    const held = on.filter((n) => ownerHeld.has(n));
+    return held.length ? ` · WARN ${refs(held)} needs the owner: ship a default there, or drop the dependency, so this can start` : '';
+  };
   const line = (i, extra = '') => {
     const area = i.labels.find((l) => l.startsWith('area:'));
     const opens = unlocks.get(i.number);
@@ -205,7 +211,7 @@ export function main(args, config) {
   out.forEach((l) => console.log(l));
   const groups = [
     ...readyGroups,
-    ['Waiting on dependencies', waiting.filter(({ issue }) => !inPr.has(issue.number) && !issue.labels.includes('parked')).map(({ issue, on }) => line(issue, ` · waits on ${refs(on)}`))],
+    ['Waiting on dependencies', waiting.filter(({ issue }) => !inPr.has(issue.number) && !issue.labels.includes('parked')).map(({ issue, on }) => line(issue, ` · waits on ${refs(on)}${onOwner(on)}`))],
     ['Building (no PR yet)', building],
     ['Blocked', issues.filter((i) => i.labels.includes('status:blocked')).map((i) => line(i))],
     ['Needs owner', issues.filter((i) => i.labels.includes('needs-owner')).map((i) => line(i))],

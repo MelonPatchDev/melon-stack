@@ -33,7 +33,7 @@ export const help = `melon gate <pr> [--fix] [--json]
     match its melon-manifest.json at the head don't count as churn), needs-owner/parked (and owner-review when
     gate.ownerReviewBlocks is on), Closes #n and no closed issue still parked (not triaged), required
     PR sections (pr.requiredSectionsByTier for the tier, else pr.requiredSections), the change
-    questions for the tier, TODOs without an issue number, decisions graduated (every open decision-log entry for a closed issue has a
+    questions for the tier, no unchecked box under Acceptance criteria, TODOs without an issue number, decisions graduated (every open decision-log entry for a closed issue has a
     "D<n> → <where>" line, and the file it names exists at the head, with the line or the test
     named after "›"), hotspot clashes and the migration slot against other open PRs, a clean
     merge with main, and evidence for its tier:
@@ -86,6 +86,16 @@ function reviewerAge(comments) {
 function fileAt(head, path, cwd) {
   const r = tryRun('git', ['cat-file', '-p', `${head}:${path}`], { cwd });
   return r.status === 0 ? r.stdout : null;
+}
+
+/** The unchecked boxes under a PR's Acceptance criteria (a heading or bold label), up to the next one. */
+function uncheckedCriteria(body) {
+  const lines = (body ?? '').replace(/<!--[\s\S]*?(-->|$)/g, '').split('\n');
+  const start = lines.findIndex((l) => /^\s*(#{1,6}\s*|\*\*)Acceptance criteria\b/i.test(l));
+  if (start === -1) return [];
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^\s*(#{1,6}\s|\*\*[^*]+:?\*\*)/.test(l));
+  return (end === -1 ? rest : rest.slice(0, end)).map((l) => /^\s*[-*+]\s+\[ \]\s*(.*)$/.exec(l)?.[1]).filter((t) => t !== undefined);
 }
 
 /**
@@ -197,6 +207,9 @@ export function evaluate(number, config, { fix = false } = {}) {
   const docsOnly = tier === 's' && files.length > 0 && files.every((f) => matchesAny(f.path, config.docsOnly));
   const blank = docsOnly ? [] : blankLabels(pr.body, config.pr.changeQuestions?.[tier] ?? []);
   add(blank.length === 0, 'change questions answered', docsOnly ? 'docs only: none needed' : blank.length ? `blank or missing for tier:${tier}: ${blank.join(', ')}` : '');
+  const unchecked = uncheckedCriteria(pr.body);
+  const first = unchecked.slice(0, 3).map((t) => (t.length > 60 ? `${t.slice(0, 57)}...` : t)).join('; ');
+  add(unchecked.length === 0, 'acceptance criteria checked', unchecked.length ? `${unchecked.length} unchecked (${first}): run the check and tick it, or move it to Unconfirmed facts with why it can't run here; needs-owner is for an owner-only action, not a check` : '');
 
   // TODOs in added lines.
   const todos = files.filter((f) => !matchesAny(f.path, config.todo.ignore)).flatMap((f) => todoViolations(f, config.todo.pattern));

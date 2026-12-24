@@ -2288,3 +2288,30 @@ test('waits: one PR, the per-tier table, and a PR that cannot be read', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /UNCHECKED: #8/);
 });
+
+test('gate: an unchecked acceptance criterion fails, whoever it is addressed to; boxes elsewhere do not', () => {
+  const t = setup();
+  assert.equal(t.run('gate', '8').code, 0);
+  const body = t.state().prs[8].body;
+  const withCriteria = (text) => {
+    t.setState((s) => { s.prs[8].body = `${body}\n${text}`; });
+    return t.run('gate', '8');
+  };
+  let r = withCriteria('## Acceptance criteria\n- [x] the list sorts: a.test.js\n- [ ] it renders: owner, please confirm\n\n## Decisions\nnone\n');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /✗ acceptance criteria checked — 1 unchecked \(it renders: owner, please confirm\): run the check and tick it/);
+  r = withCriteria('**Acceptance criteria:**\n- [X] the list sorts\n<!-- - [ ] an example -->\n\n## Later\n- [ ] another idea\n');
+  assert.equal(r.code, 0, r.out);
+});
+
+test('status: an item that waits on a needs-owner one is flagged; other dependencies are not', () => {
+  const t = setup();
+  t.setState((s) => {
+    s.issues[109].labels.push('needs-owner');
+    s.issues[111] = { ...s.issues[107], number: 111, title: 'Issue 111' };
+    s.issues[112] = { ...s.issues[107], number: 112, title: 'Issue 112', body: 'Depends on: #21' };
+  });
+  const { out } = t.run('status');
+  assert.match(out, /- #111 .* waits on #109 · WARN #109 needs the owner: ship a default there, or drop the dependency/);
+  assert.match(out, /- #112 .* waits on #21$/m);
+});

@@ -7,7 +7,7 @@ Only the orchestrator edits it, in place: no comment threads, no copies elsewher
 <!-- The orchestrator rewrites this at every hand-off, ≤5 lines, for the owner, not for agents: what merged (count, and anything users will notice), what's waiting on you, and the Review-later items worth overruling now, while reversing them is still cheap. -->
 
 ## Needs you
-<!-- Owner-only actions blocking work: money, accounts and keys, legal notices, commercial use, new third parties or user data. One line each: the exact request, why, and what it unblocks (#n). -->
+<!-- Owner-only actions (melon-mode principle 9). One line each: the exact request, why, and the default in place until then (#n). -->
 
 ## Review later
 <!-- Consequential decisions the orchestrator made and labelled owner-review. One line each: the choice, the alternative, the basis, and a link. Work continues meanwhile. -->
