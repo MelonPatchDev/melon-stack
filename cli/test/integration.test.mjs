@@ -894,6 +894,18 @@ test('gate: a docs-only S PR needs no change-question lines', () => {
   assert.match(r.out, /✗ change questions answered — blank or missing for tier:s: Idea, System/);
 });
 
+test('ledger: when no session matches, it says the cost is unknown instead of printing zeros', () => {
+  const t = setup();
+  const projects = join(t.work, '..', 'projects');
+  mkdirSync(projects);
+  for (const args of [['7'], ['--since', '2026-01-01']]) {
+    const r = t.run('ledger', ...args, '--projects', projects);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /^No session .* transcripts in \S+projects show: its cost is unknown, not zero\.\n$/);
+  }
+  assert.match(t.run('ledger', '7', '--line', '--projects', projects).out, /^no transcripts found, 0 rounds/);
+});
+
 test('context: the latest agent on an issue, and exit 1 over the limit', () => {
   const t = setup();
   const projects = join(t.work, '..', 'projects');
@@ -2287,16 +2299,4 @@ test('waits: one PR, the per-tier table, and a PR that cannot be read', () => {
   r = t.run('waits');
   assert.equal(r.code, 1);
   assert.match(r.out, /UNCHECKED: #8/);
-});
-
-test('ledger: when no session matches, it says the cost is unknown instead of printing zeros', () => {
-  const t = setup();
-  const projects = join(t.work, '..', 'projects');
-  mkdirSync(projects);
-  for (const args of [['7'], ['--since', '2026-01-01']]) {
-    const r = t.run('ledger', ...args, '--projects', projects);
-    assert.equal(r.code, 0, r.out);
-    assert.match(r.out, /^No session .* transcripts in \S+projects show: its cost is unknown, not zero\.\n$/);
-  }
-  assert.match(t.run('ledger', '7', '--line', '--projects', projects).out, /^no transcripts found, 0 rounds/);
 });
