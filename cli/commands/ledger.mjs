@@ -1,7 +1,7 @@
 // melon ledger: what a PR actually cost, from session transcripts, not agents' estimates.
 import { getRecords, sayIgnored } from '../lib/comments.mjs';
 import { getPr } from '../lib/github.mjs';
-import { collect, countBlocking, COUNTS, fmt, forPr, inputEquivalent, period, totalInputEq, zero } from '../lib/ledger.mjs';
+import { collectAll, countBlocking, COUNTS, fmt, forPr, inputEquivalent, period, PROJECTS, totalInputEq, zero } from '../lib/ledger.mjs';
 import { dirname } from 'node:path';
 import { ghJson, tryRun } from '../lib/sh.mjs';
 import { closedIssues } from '../lib/rules.mjs';
@@ -13,6 +13,9 @@ melon ledger --since YYYY-MM-DD [--until YYYY-MM-DD] [--projects <dir>]
   on the PR's branch or a branch starting "<n>-". Reports calls, peak context, raw input/cache/output tokens and an input-equivalent
   total (output 5x, 5m cache writes 1.25x, 1h writes 2x, cache reads 0.025x to 0.1x by model), plus review rounds and blocking
   findings from the verdict comments.
+  A session counts wherever it was started. Each call belongs to one repo: the first it works in (a
+  file, cd or -C), else the first it mentions, else its session's folder, else where it worked last.
+  Work that can't be placed is named, not counted.
   Only sessions run on this machine leave transcripts in ~/.claude/projects; run the ledger
   where the agents ran (cloud sessions keep their own).
   --line      print only the daily-log ledger text (melon merge uses this)
@@ -33,12 +36,25 @@ export function transcriptRoot(config) {
   return r.status === 0 && r.stdout ? dirname(r.stdout) : config.root;
 }
 
+/** Names on stderr what was left out: sessions of these issues that couldn't be placed, and files that couldn't be read. */
+function sayLeftOut(unplaced, unread) {
+  const what = (t) => `${t.description} (${t.here ? `${t.here} of its ${t.calls} calls here` : `${t.calls} calls, nothing says in which repo`})`;
+  if (unplaced.length) console.error(`! not counted: ${unplaced.map(what).join('; ')}`);
+  if (unread.length) console.error(`! ${unread.length} transcript file(s) couldn't be read, the first ${unread[0]}`);
+}
+
+/** The closing sentence when nothing was counted. `unplaced`: every transcript that says no repo. */
+const unknownCost = (unplaced, projectsDir) =>
+  `${unplaced.length ? `${unplaced.length} transcript(s) don't say which repo they worked on. ` : ''}The cost is unknown, not zero (transcripts in ${projectsDir ?? PROJECTS}).`;
+
 export function ledgerFor(number, config, projectsDir) {
   const pr = getPr(number);
   const issues = new Set(closedIssues(pr.body));
   const branchIssue = /^(\d+)-/.exec(pr.headRefName)?.[1];
   if (branchIssue) issues.add(Number(branchIssue));
-  const transcripts = forPr(collect(transcriptRoot(config), projectsDir), { issues: [...issues], branch: pr.headRefName });
+  const { transcripts: all, unplaced, unread } = collectAll(transcriptRoot(config), projectsDir);
+  const transcripts = forPr(all, { issues: [...issues], branch: pr.headRefName });
+  sayLeftOut(unplaced.filter((t) => t.description && t.issues.some((i) => issues.has(i))), unread);
   const byRole = new Map();
   for (const t of transcripts) {
     const r = byRole.get(t.role) ?? { agents: 0, ...zero() };
@@ -47,14 +63,14 @@ export function ledgerFor(number, config, projectsDir) {
     r.peak = Math.max(r.peak, t.peak);
     byRole.set(t.role, r);
   }
-  const { records, unread, ignored } = getRecords(number, config);
+  const { records, unread: unreadRecords, ignored } = getRecords(number, config);
   sayIgnored(ignored);
   const changes = (c) => /^REVIEW VERDICT:\s*CHANGES/.test(c.body ?? '');
   const verdicts = records.filter(changes);
-  const known = !unread.some(changes);
+  const known = !unreadRecords.some(changes);
   const rounds = known ? verdicts.length : null;
   const findings = known ? verdicts.reduce((n, c) => n + countBlocking(c.body), 0) : null;
-  return { pr, issues: [...issues], transcripts, byRole, rounds, findings };
+  return { pr, issues: [...issues], unplaced, transcripts, byRole, rounds, findings };
 }
 
 export function ledgerLine({ byRole, rounds, findings }) {
@@ -78,11 +94,18 @@ function periodReport(args, config) {
     console.log('--since and --until take YYYY-MM-DD');
     return 2;
   }
-  const { attributed, overhead } = period(collect(transcriptRoot(config), args.flags.projects), { since, until });
+  const { transcripts, unplaced, unread } = collectAll(transcriptRoot(config), args.flags.projects);
+  const { attributed, overhead } = period(transcripts, { since, until });
+  const lost = Object.values(period(unplaced, { since, until })).flat();
+  sayLeftOut([], unread);
   const merged = ghJson(['pr', 'list', '--state', 'merged', '--limit', '500', '--json', 'number,mergedAt']).filter((p) => {
     const d = (p.mergedAt ?? '').slice(0, 10);
     return d >= since && d <= until;
   }).length;
+  if (!attributed.length && !overhead.length) {
+    console.log(`Found no session in this period that worked on this repo. ${unknownCost(lost, args.flags.projects)}`);
+    return 0;
+  }
   const a = totalInputEq(attributed);
   const o = totalInputEq(overhead);
   const per = (n) => (merged ? fmt(Math.round(n / merged)) : '—');
@@ -94,6 +117,7 @@ function periodReport(args, config) {
   for (const [role, list] of [...byRole].sort((x, y) => totalInputEq(y[1]) - totalInputEq(x[1]))) {
     console.log(`    ${role.padEnd(18)} ${fmt(totalInputEq(list)).padStart(7)} input-eq  (${list.length} transcripts)`);
   }
+  if (lost.length) console.log(`  not placed            ${fmt(totalInputEq(lost)).padStart(7)} input-eq  (${lost.length} transcripts: nothing says in which repo, or an agent mostly in another)`);
   console.log(`  overhead share        ${a + o ? Math.round((100 * o) / (a + o)) : 0}%`);
   return 0;
 }
@@ -108,6 +132,10 @@ export function main(args, config) {
   const l = ledgerFor(number, config, args.flags.projects);
   if (args.flags.line) {
     console.log(ledgerLine(l));
+    return 0;
+  }
+  if (!l.transcripts.length) {
+    console.log(`Found no session that worked on #${number}. ${unknownCost(l.unplaced, args.flags.projects)}`);
     return 0;
   }
   console.log(`#${number} (issues ${l.issues.map((i) => `#${i}`).join(', ') || 'none'}): ${l.transcripts.length} transcript(s)`);
