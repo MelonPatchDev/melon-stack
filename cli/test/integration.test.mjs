@@ -1680,6 +1680,52 @@ test('focus: without a manifest, or with a malformed one, the copy counts as bef
   }
 });
 
+// A check that passes while some of its tests skipped themselves.
+const summary = (line) => `echo "      Tests  ${line}"`;
+
+test('check: tests that skipped themselves show in the output, the record, the gate and the merge, and still pass', () => {
+  const t = setup();
+  withConfig(t, (cfg) => {
+    cfg.checks = [{ name: 'unit', run: summary('9 passed (9)') }, { name: 'db', run: summary('1 passed | 3 skipped (4)') }];
+  });
+  let r = t.run('check', '--record', '7');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /^✓ unit \(\S+s\)$/m);
+  assert.match(r.out, /^✓ db \(\S+s\) — 3 test\(s\) skipped$/m);
+  assert.match(r.out, /melon check: PASS \(2 run; skipped tests: db 3\)\n$/);
+  assert.match(t.state().prs[7].comments.at(-1).body, /^MELON CHECK: PASS @ \w+ \(changed: unit, db; skipped tests: db 3\) load /);
+  r = t.run('gate', '7');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /! no test skipped itself — db 3/);
+  assert.doesNotMatch(r.out, /melon merge runs CI/); // unlike a check that didn't run
+});
+
+test('merge: a recorded full check whose tests skipped themselves is accepted, and says so', () => {
+  const t = mWithoutRequiredCi();
+  t.record(`MELON CHECK: PASS @ ${t.shaM} (full: unit; skipped tests: unit 2) load 1.00 on 8 cpus`);
+  const r = t.run('merge', '8', '--ledger', 'x');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /! in the recorded full check, tests skipped themselves: unit 2/);
+});
+
+test('check: failOnSkip fails on a skipped test, and on output with no summary to read', () => {
+  const t = setup();
+  const with_ = (run) => withConfig(t, (cfg) => {
+    cfg.checks = [{ name: 'db', run, failOnSkip: true }];
+  });
+  with_(summary('1 passed | 3 skipped (4)'));
+  let r = t.run('check', '--record', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /✗ db .*\n    failOnSkip: 3 test\(s\) skipped\n    full log: /);
+  assert.match(t.state().prs[7].comments.at(-1).body, /^MELON CHECK: FAIL @ \w+ \(changed: db; failed: db; skipped tests: db 3\)/);
+  with_('echo done');
+  r = t.run('check');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /failOnSkip: no test summary found/);
+  with_(summary('4 passed (4)'));
+  assert.equal(t.run('check').code, 0);
+});
+
 test('focus: its tier line agrees with the gate for a copy on the M list', () => {
   const t = setup();
   const { r } = vendoredFocus(t, () => {}, 'm');

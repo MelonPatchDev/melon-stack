@@ -264,6 +264,8 @@ export function evaluate(number, config, { fix = false } = {}) {
       ciNeeded = true;
       warn('every check ran locally', `not run: ${notRun}; melon merge runs CI for this PR`);
     }
+    const skippedTests = recorded && /skipped tests: ([^;)]+)/.exec(rec.mode)?.[1];
+    if (skippedTests) warn('no test skipped itself', skippedTests);
   } else {
     const issueComments = issues.flatMap((i) => getIssueComments(i));
     const all = [...issueComments, ...pr.comments];
