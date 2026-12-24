@@ -36,6 +36,8 @@ export const DEFAULTS = {
   },
   // ownerReviewBlocks: an `owner-review` label holds the merge until the owner removes it.
   gate: { ownerReviewBlocks: false },
+  // recordApps: apps whose comments count as records (people count by their write access).
+  recordApps: [],
   todo: { pattern: '\\bTODO\\b(?!\\s*[(:]?\\s*#\\d+)', ignore: ['**/*.md'] },
   ci: { workflow: 'ci.yml', requiredFor: ['m', 'h'], batchAfterSMerges: 3 },
   batch: { minIssues: 3, labels: ['found-by-agent', 'bug'] },

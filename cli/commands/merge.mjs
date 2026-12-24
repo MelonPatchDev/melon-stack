@@ -2,6 +2,7 @@
 // The person or agent running it makes no quality judgment; the gate and CI do.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { getRecords, sayIgnored } from '../lib/comments.mjs';
 import { ciState, comment, getIssue, getPr, listOpenPrs } from '../lib/github.mjs';
 import { causedBy, closedIssues, impactSummary, latestCheck, ledgerLine as bodyLedger, localDate, tierFromLabels } from '../lib/rules.mjs';
 import { gh, ghJson, git, tryRun } from '../lib/sh.mjs';
@@ -105,8 +106,13 @@ function readState(file) {
 /** The daily-log issue that already has a line for #n, if any (recent logs, open or closed). */
 function loggedOn(config, number) {
   const { label } = record(config, 'dailyLog');
-  const logs = ghJson(['issue', 'list', '--state', 'all', '--label', label, '--json', 'number,comments', '--limit', '7']) ?? [];
-  return logs.find((i) => (i.comments ?? []).some((c) => (c.body ?? '').startsWith(`- #${number} `)))?.number ?? null;
+  const logs = ghJson(['issue', 'list', '--state', 'all', '--label', label, '--json', 'number', '--limit', '7']) ?? [];
+  const has = (i) => {
+    const { records, ignored } = getRecords(i.number, config, new RegExp(`^- #${number} `));
+    sayIgnored(ignored);
+    return records.length > 0;
+  };
+  return logs.find(has)?.number ?? null;
 }
 
 /** Deletes the PR's branch on origin only; never fails the merge. */
@@ -144,9 +150,9 @@ function behind(number, pr, branch, config) {
  * full check with nothing left out, or the newest run of the CI workflow. A failure recorded after
  * the pass outweighs it; a partial pass proves too little either way. `found` says what there is.
  */
-function fullCheckOn(pr, config) {
+function fullCheckOn({ pr, records: posted }, config) {
   const head = pr.headRefOid;
-  const records = pr.comments.flatMap((c) => latestCheck([c]) ?? []).filter((r) => head.startsWith(r.sha));
+  const records = posted.flatMap((c) => latestCheck([c]) ?? []).filter((r) => head.startsWith(r.sha));
   const complete = (r) => r.result === 'PASS' && /^full:/.test(r.mode) && !/; (not run|skipped):/.test(r.mode);
   const deciding = records.findLast((r) => r.result === 'FAIL' || complete(r));
   if (deciding && complete(deciding)) return { ok: true };
@@ -273,7 +279,7 @@ export function main(args, config) {
     return 1;
   }
   if (tier !== 's' && !needsCi) {
-    const full = fullCheckOn(pr, config);
+    const full = fullCheckOn(gate, config);
     if (!full.ok) {
       const fix = config.checks.length
         ? `In its worktree: melon check --full --record ${number}, then run again.`

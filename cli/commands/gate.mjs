@@ -1,6 +1,7 @@
 // melon gate: every mechanical merge condition, checked by script so no agent reasons about it.
+import { getRecords, ignoredText } from '../lib/comments.mjs';
 import { matchesAny } from '../lib/glob.mjs';
-import { getIssue, getIssueComments, getPr, getPrFiles, listOpenPrs } from '../lib/github.mjs';
+import { getIssue, getPr, getPrFiles, listOpenPrs } from '../lib/github.mjs';
 import {
   addsMigration,
   closedIssues,
@@ -42,6 +43,7 @@ export const help = `melon gate <pr> [--fix] [--json]
          questions.
       M/H: a TEST PLAN and "REVIEW VERDICT: APPROVE @ <sha>" covering the head; H also needs
            PLAN AGREED posted after the TEST PLAN (an M builder doesn't wait for the plan)
+  Comments count only from accounts with write access, or apps in recordApps; others are named.
   A recorded sha covers the head when the PR's only commits since are merges (merging main in).
   A stale approval lists the paths changed since it; without an approval, the gate says how long
   ago the reviewer last posted, and whether to resume it (within an hour) or launch a fresh one.
@@ -254,8 +256,12 @@ export function evaluate(number, config, { fix = false } = {}) {
 
   // Evidence for the tier.
   let ciNeeded = false;
+  const { records, ignored } = getRecords(number, config);
+  const onIssues = tier === 's' ? [] : issues.map((i) => getRecords(i, config));
+  ignored.push(...onIssues.flatMap((r) => r.ignored));
+  if (ignored.length) warn('records not counted', ignoredText(ignored));
   if (tier === 's') {
-    const rec = latestCheck(pr.comments);
+    const rec = latestCheck(records);
     const recorded = rec?.result === 'PASS' && covers(rec.sha, head, cwd, main);
     add(recorded, 'checks recorded for the head', rec ? `${rec.result} @ ${rec.sha.slice(0, 9)} (${rec.mode})` : 'run `melon check --record <pr>`');
     // A check that couldn't run locally, or was skipped, proved nothing: CI runs it instead (melon merge).
@@ -265,13 +271,12 @@ export function evaluate(number, config, { fix = false } = {}) {
       warn('every check ran locally', `not run: ${notRun}; melon merge runs CI for this PR`);
     }
   } else {
-    const issueComments = issues.flatMap((i) => getIssueComments(i));
-    const all = [...issueComments, ...pr.comments];
+    const all = [...onIssues.flatMap((r) => r.records), ...records];
     const planned = hasMarker(all, 'TEST PLAN');
     const agreed = planAgreedAfterPlan(all);
     add(planned, 'test plan posted', planned ? '' : 'reviewer posts TEST PLAN on the issue or PR');
     if (tier === 'h') add(agreed, 'test plan agreed', agreed ? '' : planned ? 'PLAN AGREED (builder, or the orchestrator when it settles) after the TEST PLAN' : 'needs a TEST PLAN first');
-    const v = latestVerdict(pr.comments);
+    const v = latestVerdict(records);
     const approved = v?.verdict === 'APPROVE' && covers(v.sha, head, cwd, main);
     let detail = v ? `${v.verdict} @ ${v.sha.slice(0, 9)}` : 'no verdict yet';
     if (v?.verdict === 'APPROVE' && !approved) {
@@ -283,7 +288,7 @@ export function evaluate(number, config, { fix = false } = {}) {
   }
 
   const ok = results.every((r) => r.ok);
-  return { ok, tier, pr, files, results, ciNeeded };
+  return { ok, tier, pr, records, files, results, ciNeeded };
 }
 
 export function main(args, config) {

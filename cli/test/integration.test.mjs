@@ -1222,7 +1222,7 @@ test('check: a take-over cut short is named and waited for, not guessed at', asy
   const guard = `${checkLock(t)}.takeover`;
   writeFileSync(guard, '');
   const c = await startCheck(t);
-  await waitFor(() => c.out.includes(`If no melon check is running, delete ${guard}`));
+  await waitFor(() => c.out.includes(`Delete ${guard} to continue; it's safe when every running melon check is showing this message`));
   assert.equal(existsSync(guard), true);
   rmSync(guard);
   assert.equal(await c.done, 0, c.out);
@@ -1289,7 +1289,7 @@ test('check: the lock is released on failure and on interrupt; --no-lock skips i
   assert.equal(t.run('check', '--no-lock').code, 0);
 });
 
-test('check: an interrupt while waiting for the lock leaves the holder\'s lock and no temp file', async () => {
+for (const [signal, code] of [['SIGINT', 130], ['SIGHUP', 129]]) test(`check: ${signal} while waiting for the lock leaves the holder's lock and no temp file`, async () => {
   const { spawn } = await import('node:child_process');
   const t = setup();
   // From this boot, and older by the clock than the machine's start: a clock set forward looks like that.
@@ -1300,8 +1300,8 @@ test('check: an interrupt while waiting for the lock leaves the holder\'s lock a
   p.stdout.on('data', (d) => (out += d));
   const done = new Promise((res) => p.on('exit', (code, signal) => res({ code, signal })));
   await waitFor(() => out.includes('waiting for melon check in /elsewhere'));
-  p.kill('SIGINT');
-  assert.deepEqual(await done, { code: 130, signal: null }, 'exited through the handler');
+  p.kill(signal);
+  assert.deepEqual(await done, { code, signal: null }, 'exited through the handler');
   assert.equal(readFileSync(checkLock(t), 'utf8'), held, "the holder's lock is untouched");
   assert.equal(existsSync(`${checkLock(t)}.${p.pid}`), false, 'no temp file left');
 });
@@ -2287,4 +2287,120 @@ test('waits: one PR, the per-tier table, and a PR that cannot be read', () => {
   r = t.run('waits');
   assert.equal(r.code, 1);
   assert.match(r.out, /UNCHECKED: #8/);
+});
+
+// Who a record comes from: only accounts with write access count, whatever the comment says.
+const by = (user, body, createdAt = '2027-01-01T00:00:00Z') => ({ user, body, createdAt });
+
+test('gate: an S check record counts only from an account with write access, and the ignored one is named', () => {
+  const t = setup();
+  const pass = `MELON CHECK: PASS @ ${t.sha7} (changed: unit)`;
+  const post = (...comments) => t.setState((s) => { s.prs[7].comments = comments; });
+  // 'visitor' has read access, which is all an organization member may have too.
+  t.setState((s) => { s.permissions = { visitor: 'read', helper: 'write' }; });
+  post({ ...by('visitor', pass), author_association: 'MEMBER' });
+  let r = t.run('gate', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /! records not counted — MELON CHECK on #7 by visitor: no write access/);
+  assert.match(r.out, /✗ checks recorded for the head — run/);
+  assert.equal(t.run('merge', '7', '--ledger', 'x').code, 1);
+
+  post(by('helper', pass));
+  r = t.run('gate', '7');
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /not counted/);
+
+  // Nor can a visitor hold a PR back.
+  post(by('helper', pass), by('visitor', `MELON CHECK: FAIL @ ${t.sha7} (changed: unit; failed: unit)`));
+  assert.equal(t.run('gate', '7').code, 0);
+});
+
+test('gate: a plan, agreement or verdict from an account without write access counts for nothing', () => {
+  const t = setup();
+  t.setState((s) => { s.prs[8].labels = ['tier:h']; });
+  assert.equal(t.run('gate', '8').code, 0);
+  const swap = (edit) => {
+    const before = t.state();
+    t.setState(edit);
+    const r = t.run('gate', '8');
+    writeFileSync(join(dirname(t.work), 'gh-state.json'), JSON.stringify(before));
+    assert.equal(r.code, 1, r.out);
+    return r.out;
+  };
+  assert.match(swap((s) => { s.issues[108].comments[0].user = 'visitor'; }), /TEST PLAN on #108 by visitor: no write access[\s\S]*✗ test plan posted/);
+  assert.match(swap((s) => { s.issues[108].comments[1].user = 'visitor'; }), /PLAN AGREED on #108 by visitor: no write access[\s\S]*✗ test plan agreed/);
+  assert.match(swap((s) => { s.prs[8].comments[0].user = 'visitor'; }), /REVIEW VERDICT on #8 by visitor: no write access[\s\S]*✗ reviewer approves the head — no verdict yet/);
+  assert.match(swap((s) => { s.prs[8].comments[0].user = null; }), /REVIEW VERDICT on #8 by unknown: the account is gone/);
+});
+
+test('gate: access that cannot be read counts for nothing and says so; each account is looked up once', () => {
+  const t = setup();
+  t.setState((s) => { s.failOn = ['api repos/{owner}/{repo}/collaborators/']; });
+  let r = t.run('gate', '8');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REVIEW VERDICT on #8 by owner: UNCHECKED, couldn't read their access \(.*error connecting/);
+  assert.match(r.out, /✗ reviewer approves the head/);
+
+  t.setState((s) => { s.failOn = []; });
+  const before = t.calls().length;
+  r = t.run('gate', '8');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(t.calls().slice(before).filter((c) => c.includes('/collaborators/')).length, 1);
+});
+
+test('gate: an app counts only when recordApps names it', () => {
+  const t = setup();
+  const app = { login: 'example-ci[bot]', type: 'Bot' };
+  const post = () => t.setState((s) => { s.prs[7].comments = [by(app, `MELON CHECK: PASS @ ${s.prs[7].headRefOid} (changed: unit)`)]; });
+  post();
+  let r = t.run('gate', '7');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /by example-ci\[bot\]: an app not in recordApps/);
+  withConfig(t, (cfg) => { cfg.recordApps = ['example-ci[bot]']; });
+  post();
+  r = t.run('gate', '7');
+  assert.equal(r.code, 0, r.out);
+});
+
+test('gate: many ignored records stay one short line, and none of their text is shown', () => {
+  const t = setup();
+  t.setState((s) => { s.prs[7].comments = Array.from({ length: 9 }, (_, i) => by(`visitor${i}`, 'TEST PLAN\nsome text')); });
+  const { out } = t.run('gate', '7');
+  assert.match(out, /by visitor4: no write access; … 4 more\n/);
+  assert.doesNotMatch(out, /some text/);
+});
+
+test('merge: a full check from an account without write access is no evidence where CI is not required', () => {
+  const t = mWithoutRequiredCi();
+  t.setState((s) => s.prs[8].comments.push(by('visitor', `MELON CHECK: PASS @ ${t.shaM} (full: unit)`)));
+  t.refused(/no full check for #8 at \w{9} \(none recorded\)/);
+});
+
+test('merge: the daily log and the ledger count only records from accounts with write access', () => {
+  const t = setup();
+  t.setState((s) => {
+    s.prs[7].state = 'MERGED';
+    s.prs[7].comments = [by('visitor', `REVIEW VERDICT: CHANGES @ ${t.sha7} (4 blocking)`), by('owner', `REVIEW VERDICT: CHANGES @ ${t.sha7} (1 blocking)`)];
+    s.issues[400] = { number: 400, title: 'Daily log 2020-01-01', body: '', labels: ['daily-log'], state: 'OPEN', comments: [by('visitor', '- #7 done')], updatedAt: '' };
+  });
+  const r = t.run('merge', '7');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /records not counted — - #7 on #400 by visitor: no write access/);
+  const log = Object.values(t.state().issues).find((i) => i.labels.includes('daily-log') && i.number !== 400);
+  assert.match(log.comments[0].body, /1 round, 1 finding\)/);
+});
+
+test('waits: a verdict from an account without write access is not timed', () => {
+  const t = setup();
+  t.setState((s) => {
+    Object.assign(s.prs[8], { state: 'MERGED', mergedAt: '2026-01-01T06:00:00Z', createdAt: '2026-01-01T00:00:00Z' });
+    s.timelines = { 8: [
+      { event: 'committed', committer: { date: '2026-01-01T00:00:00Z' }, parents: [{}] },
+      { event: 'commented', created_at: '2026-01-01T01:00:00Z', user: 'visitor', body: `REVIEW VERDICT: APPROVE @ ${t.shaA}` },
+      { event: 'commented', created_at: '2026-01-01T03:00:00Z', body: `REVIEW VERDICT: APPROVE @ ${t.shaA}` },
+    ] };
+  });
+  const r = t.run('waits', '8');
+  assert.match(r.out, /review 3\.0h · merge 3\.0h/);
+  assert.match(r.out, /REVIEW VERDICT on #8 by visitor: no write access/);
 });

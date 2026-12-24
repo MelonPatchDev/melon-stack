@@ -1,4 +1,5 @@
 // melon ledger: what a PR actually cost, from session transcripts, not agents' estimates.
+import { getRecords, sayIgnored } from '../lib/comments.mjs';
 import { getPr } from '../lib/github.mjs';
 import { collect, countBlocking, COUNTS, fmt, forPr, inputEquivalent, period, totalInputEq, zero } from '../lib/ledger.mjs';
 import { dirname } from 'node:path';
@@ -46,7 +47,9 @@ export function ledgerFor(number, config, projectsDir) {
     r.peak = Math.max(r.peak, t.peak);
     byRole.set(t.role, r);
   }
-  const verdicts = pr.comments.filter((c) => /^REVIEW VERDICT:\s*CHANGES/m.test(c.body ?? ''));
+  const { records, ignored } = getRecords(number, config);
+  sayIgnored(ignored);
+  const verdicts = records.filter((c) => /^REVIEW VERDICT:\s*CHANGES/m.test(c.body ?? ''));
   const rounds = verdicts.length;
   const findings = verdicts.reduce((n, c) => n + countBlocking(c.body), 0);
   return { pr, issues: [...issues], transcripts, byRole, rounds, findings };
