@@ -167,9 +167,9 @@ function fullCheckOn({ pr, records: posted, unread }, config) {
     return deciding !== undefined && complete(deciding);
   };
   const unsure = undecided(passes, posted, unread);
-  if (passes(posted) && !unsure.length) return { ok: true };
   const records = checksIn(posted);
   const last = decidingIn(records) ?? records.at(-1);
+  if (passes(posted) && !unsure.length) return { ok: true, skippedTests: /skipped tests: ([^;)]+)/.exec(last.mode)?.[1] };
   const found = last ? `recorded: ${last.result} ${last.mode}` : 'none recorded';
   try {
     const runs = ghJson(['run', 'list', '--workflow', config.ci.workflow, '--commit', head, '--json', 'status,conclusion', '--limit', '1']) ?? [];
@@ -304,6 +304,7 @@ export function main(args, config) {
       console.log(`Blocked: no full check for #${number} at ${pr.headRefOid.slice(0, 9)} (${full.found}). ${fix}`);
       return 1;
     }
+    if (full.skippedTests) console.log(`! in the recorded full check, tests skipped themselves: ${full.skippedTests}`);
   }
 
   if (needsCi) {

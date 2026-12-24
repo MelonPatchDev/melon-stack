@@ -279,6 +279,8 @@ export function evaluate(number, config, { fix = false } = {}) {
       return passes(r) ? `pass ${missing(r)}` : 'fail';
     };
     unsure = undecided(answer, records, unread);
+    const skippedTests = recorded && /skipped tests: ([^;)]+)/.exec(rec.mode)?.[1];
+    if (skippedTests) warn('no test skipped itself', skippedTests);
   } else {
     const all = [...onIssues.flatMap((r) => r.records), ...records];
     const planned = hasMarker(all, 'TEST PLAN');

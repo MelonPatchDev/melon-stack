@@ -7,6 +7,7 @@ import { comment } from '../lib/github.mjs';
 import { affectedPlan } from '../lib/affected.mjs';
 import { failureExcerpt, selectChecks } from '../lib/rules.mjs';
 import { git, run, tryRun } from '../lib/sh.mjs';
+import { skippedTests } from '../lib/skips.mjs';
 
 export const help = `melon check [--full | --affected] [--only <a,b>] [--skip <a,b>] [--keep-going] [--record <pr>] [--list] [--no-lock]
   Runs the configured checks whose paths match the files changed since the merge base with
@@ -15,6 +16,9 @@ export const help = `melon check [--full | --affected] [--only <a,b>] [--skip <a
   reported as not run, never as a pass. One check runs at a time per user on this machine: a
   second one waits for the lock (~/.melon/check.lock) and says who holds it. The last line is always the result:
   "melon check: PASS|FAIL|INCOMPLETE (…)". Don't pipe the output; it's already short.
+  Tests that skipped themselves are counted from the runner's summary (Vitest, Jest, node --test),
+  shown beside the check, in the result line and in the record. They fail a check only when it sets
+  \`failOnSkip\`; there, a run whose summary can't be read fails too.
   --full         run every check
   --affected     the pre-push run for M/H, whose evidence is CI: each selected check with an
                  \`affected\` command runs it for the changed packages only (\`{packages}\`: the
@@ -302,10 +306,16 @@ export async function main(args, config) {
     const log = join(logDir, `${encodeURIComponent(c.name)}.log`);
     writeFileSync(log, output);
     const secs = ((Date.now() - started) / 1000).toFixed(1);
-    const ok = r.status === 0;
-    results.push({ name: c.name, ok });
-    console.log(`${ok ? '✓' : '✗'} ${c.name} (${secs}s)`);
-    if (!ok) {
+    const skips = skippedTests(output);
+    const skipFail = r.status !== 0 || c.failOnSkip !== true || skips === 0 ? null : skips === null ? 'failOnSkip: no test summary found in the output, so skipped tests can\'t be ruled out' : `failOnSkip: ${skips} test(s) skipped`;
+    const ok = r.status === 0 && !skipFail;
+    results.push({ name: c.name, ok, skips });
+    console.log(`${ok ? '✓' : '✗'} ${c.name} (${secs}s)${skips ? ` — ${skips} test(s) skipped` : ''}`);
+    if (skipFail) {
+      excerpts.push(`${c.name}:\n${skipFail}`);
+      console.log(`    ${skipFail}\n    full log: ${log}`);
+      if (!args.flags['keep-going']) break;
+    } else if (!ok) {
       const excerpt = failureExcerpt(output);
       excerpts.push(`${c.name}:\n${failureExcerpt(output, { max: 15, tail: 15 })}`);
       console.log(excerpt.replace(/^/gm, '    '));
@@ -317,6 +327,8 @@ export async function main(args, config) {
   const failed = results.filter((r) => r.ok === false).map((r) => r.name);
   const ran = results.filter((r) => r.ok !== null).map((r) => r.name);
   const notRun = results.filter((r) => r.ok === null).map((r) => r.name);
+  const selfSkipped = results.filter((r) => r.skips).map((r) => `${r.name} ${r.skips}`);
+  const testsNote = selfSkipped.length ? `skipped tests: ${selfSkipped.join(', ')}` : '';
   const passed = failed.length === 0 && results.length === toRun.length;
   const stopped = toRun.slice(results.length).map((c) => c.name);
   if (stopped.length) console.log(`(${stopped.length} later check(s) not run; --keep-going runs them)`);
@@ -333,6 +345,7 @@ export async function main(args, config) {
         failed.length && `failed: ${failed.join(', ')}`,
         missing.length && `not run: ${missing.join(', ')}`,
         skipNote,
+        testsNote,
       ].filter(Boolean);
       const load = `load ${loadavg()[0].toFixed(2)} on ${cpus().length} cpus`;
       // A FAIL record is evidence of the failure; the gate accepts only PASS. Output can carry
@@ -348,7 +361,7 @@ export async function main(args, config) {
     }
   }
   // Always last, so a piped tail still shows the result.
-  const also = [skipNote, modeNote].filter(Boolean).map((n) => `; ${n}`).join('');
+  const also = [skipNote, testsNote, modeNote].filter(Boolean).map((n) => `; ${n}`).join('');
   const mode = modeNote ? `; ${modeNote}` : '';
   if (failed.length) console.log(`melon check: FAIL (${failed.join(', ')}${mode})`);
   else if (stopped.length) console.log(`melon check: FAIL (stopped; ${stopped.length} not run${mode})`);
