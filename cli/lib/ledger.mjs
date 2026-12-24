@@ -1,9 +1,10 @@
 // Real token use from Claude Code session transcripts (~/.claude/projects). Each API call's usage
 // is logged on the assistant entries; one call can appear on several entries (one per content
 // block), so calls are de-duplicated by message id.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { repoFinder } from './whose.mjs';
 
 // Input-equivalent weights (Anthropic API list pricing relative to the model's own base input):
 // 5-minute cache writes 1.25x, 1-hour cache writes 2x, output 5x, cache reads by model (below).
@@ -24,6 +25,9 @@ export const readWeight = (model) => READ_WEIGHTS.find(([re]) => re.test(model ?
  */
 export const encodeProjectDir = (path) => path.replace(/[^a-zA-Z0-9]/g, '-');
 
+/** Where Claude Code keeps transcripts. */
+export const PROJECTS = join(homedir(), '.claude', 'projects');
+
 // Skills a session ran, by Skill tool call or typed slash command ("/melon-stack:melon-concept").
 const SKILL_USE = /"name":"Skill","input":\{"skill":"(?:[\w-]+:)?([\w-]+)"|<command-name>\/(?:[\w-]+:)?([\w-]+)<\/command-name>/g;
 
@@ -31,16 +35,35 @@ const SKILL_USE = /"name":"Skill","input":\{"skill":"(?:[\w-]+:)?([\w-]+)"|<comm
 export const COUNTS = ['calls', 'input', 'write5m', 'write1h', 'read', 'readEq', 'output'];
 export const zero = () => ({ ...Object.fromEntries(COUNTS.map((k) => [k, 0])), peak: 0 });
 
-/**
- * Totals for one transcript, plus the same totals per git branch (`byBranch`): a long session
- * that visits a PR's branch is charged to it only for the calls it made there. `ctx` is the
- * context size at the latest call.
- */
-export function summarize(text) {
-  const seen = new Set();
-  const s = { ...zero(), ctx: 0, byBranch: new Map(), branches: new Set(), models: new Set(), skills: new Set(), first: null, last: null };
-  for (const line of text.split('\n')) {
-    if (line.includes('Skill') || line.includes('command-name')) for (const m of line.matchAll(SKILL_USE)) s.skills.add(m[1] ?? m[2]);
+/** A file's lines, read in chunks: a transcript can be hundreds of MB. */
+function* linesOf(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const chunk = Buffer.allocUnsafe(1 << 20);
+    let rest = [];
+    for (let n; (n = readSync(fd, chunk)) > 0; ) {
+      let from = 0;
+      for (let at; (at = chunk.indexOf(10, from)) !== -1 && at < n; from = at + 1) {
+        yield Buffer.concat([...rest, chunk.subarray(from, at)]).toString('utf8');
+        rest = [];
+      }
+      if (from < n) rest.push(Buffer.from(chunk.subarray(from, n)));
+    }
+    if (rest.length) yield Buffer.concat(rest).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// The tool inputs that say where a call worked. Not file contents, which can name anything.
+const PLACES = ['command', 'file_path', 'path', 'notebook_path', 'prompt'];
+
+/** A transcript's API calls, one per message id, and the skills it ran. */
+function parse(lines) {
+  const calls = new Map();
+  const skills = new Set();
+  for (const line of lines) {
+    if (line.includes('Skill') || line.includes('command-name')) for (const m of line.matchAll(SKILL_USE)) skills.add(m[1] ?? m[2]);
     if (!line.includes('"usage"')) continue;
     let o;
     try {
@@ -48,14 +71,28 @@ export function summarize(text) {
     } catch {
       continue;
     }
-    const u = o.message?.usage;
     const id = o.message?.id ?? o.requestId;
-    if (o.type !== 'assistant' || !u || seen.has(id)) continue;
-    seen.add(id);
+    if (o.type !== 'assistant' || !o.message?.usage) continue;
+    let c = calls.get(id);
+    if (!c) calls.set(id, (c = { id, usage: o.message.usage, model: o.message.model, branch: o.gitBranch ?? '', cwd: o.cwd, at: o.timestamp, places: [] }));
+    for (const block of Array.isArray(o.message.content) ? o.message.content : []) {
+      if (block?.type === 'tool_use') c.places.push(...PLACES.map((k) => block.input?.[k]).filter((v) => typeof v === 'string'));
+    }
+  }
+  return { calls: [...calls.values()], skills };
+}
+
+/**
+ * Totals for some calls, plus the same totals per git branch (`byBranch`): a long session
+ * that visits a PR's branch is charged to it only for the calls it made there. `ctx` is the
+ * context size at the latest call.
+ */
+function total({ calls, skills }) {
+  const s = { ...zero(), ctx: 0, byBranch: new Map(), branches: new Set(), models: new Set(), skills, first: null, last: null };
+  for (const { usage: u, model, branch, at } of calls) {
     const write = u.cache_creation_input_tokens ?? 0;
     const w1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
     const ctx = (u.input_tokens ?? 0) + write + (u.cache_read_input_tokens ?? 0);
-    const branch = o.gitBranch ?? '';
     if (!s.byBranch.has(branch)) s.byBranch.set(branch, zero());
     for (const t of [s, s.byBranch.get(branch)]) {
       t.calls++;
@@ -63,18 +100,21 @@ export function summarize(text) {
       t.write1h += w1h;
       t.write5m += write - w1h;
       t.read += u.cache_read_input_tokens ?? 0;
-      t.readEq += (u.cache_read_input_tokens ?? 0) * readWeight(o.message.model);
+      t.readEq += (u.cache_read_input_tokens ?? 0) * readWeight(model);
       t.output += u.output_tokens ?? 0;
       t.peak = Math.max(t.peak, ctx);
     }
     s.ctx = ctx;
-    if (o.gitBranch) s.branches.add(o.gitBranch);
-    if (o.message?.model) s.models.add(o.message.model);
-    s.first ??= o.timestamp;
-    s.last = o.timestamp ?? s.last;
+    if (branch) s.branches.add(branch);
+    if (model) s.models.add(model);
+    s.first ??= at;
+    s.last = at ?? s.last;
   }
   return s;
 }
+
+/** Totals for one transcript's text, whatever repo it worked on. */
+export const summarize = (text) => total(parse(text.split('\n')));
 
 export const inputEquivalent = (s) =>
   Math.round(s.input * WEIGHTS.input + s.write5m * WEIGHTS.write5m + s.write1h * WEIGHTS.write1h + s.output * WEIGHTS.output + s.readEq);
@@ -118,32 +158,66 @@ export function attribute({ description = '', branches = [], skills = [] }) {
 }
 
 /**
- * Every transcript under the project directories for `repoRoot` (worktrees included). Only
+ * The calls that worked on this repo, each with the branch it worked on. A call belongs where its
+ * tool inputs point, else to the repo its session's folder is in, else to wherever the session
+ * worked last (calls before the first sign, to that one): an agent's folder can stay a parent
+ * workspace for its whole run while every command goes to a worktree.
+ */
+function ownCalls(calls, dir, find) {
+  const seen = calls.map((c) => find.named(c.places, c.cwd) ?? (c.cwd ? find.folder(c.cwd, c.branch) : find.projectDir(dir, c.branch)));
+  let here = seen.find(Boolean);
+  const own = [];
+  calls.forEach((c, i) => {
+    here = seen[i] ?? here;
+    if (here?.ours) own.push({ ...c, branch: here.branch });
+  });
+  return own;
+}
+
+/**
+ * Every transcript that worked on the repo at `repoRoot` or one of its worktrees, wherever its
+ * session was started, with only the calls it made there. An agent named for an issue ("builder
+ * #12") worked on one repo: it counts whole when most of its calls are here, else not at all. Only
  * sessions run on this machine leave transcripts here; cloud sessions keep theirs where they ran.
  */
-export function collect(repoRoot, projectsDir = join(homedir(), '.claude', 'projects')) {
+export function collect(repoRoot, projectsDir = PROJECTS) {
   if (!existsSync(projectsDir)) return [];
-  const prefix = encodeProjectDir(repoRoot);
-  const out = [];
-  for (const dir of readdirSync(projectsDir).filter((d) => d.startsWith(prefix))) {
+  const files = [];
+  const add = (path, metaFile) => files.push({ path, metaFile, born: statSync(join(projectsDir, path)).birthtimeMs });
+  for (const dir of readdirSync(projectsDir)) {
     const base = join(projectsDir, dir);
+    if (!statSync(base).isDirectory()) continue;
     for (const entry of readdirSync(base)) {
-      if (entry.endsWith('.jsonl')) {
-        const s = summarize(readFileSync(join(base, entry), 'utf8'));
-        out.push({ file: join(dir, entry), description: '', ...s, ...attribute({ branches: [...s.branches], skills: [...s.skills] }) });
-      }
+      if (entry.endsWith('.jsonl')) add(join(dir, entry));
       const subDir = join(base, entry, 'subagents');
       if (!existsSync(subDir)) continue;
       for (const f of readdirSync(subDir).filter((x) => x.endsWith('.jsonl'))) {
-        const metaFile = join(subDir, f.replace(/\.jsonl$/, '.meta.json'));
-        const meta = existsSync(metaFile) ? JSON.parse(readFileSync(metaFile, 'utf8')) : {};
-        const s = summarize(readFileSync(join(subDir, f), 'utf8'));
-        const description = meta.description ?? '';
-        out.push({ file: join(dir, entry, 'subagents', f), description, ...s, ...attribute({ description, branches: [] }) });
+        add(join(dir, entry, 'subagents', f), join(subDir, f.replace(/\.jsonl$/, '.meta.json')));
       }
     }
   }
-  return out.filter((t) => t.calls > 0);
+  // A resumed or forked session's file starts with a copy of the one it came from, ids included.
+  // The original keeps those calls: sessions before their subagents, and the oldest file first.
+  files.sort((a, b) => Boolean(a.metaFile) - Boolean(b.metaFile) || a.born - b.born);
+  const find = repoFinder(repoRoot, encodeProjectDir);
+  const counted = new Set();
+  const out = [];
+  for (const { path, metaFile } of files) {
+    const { calls, skills } = parse(linesOf(join(projectsDir, path)));
+    const fresh = calls.filter((c) => !counted.has(c.id));
+    fresh.forEach((c) => counted.add(c.id));
+    const own = ownCalls(fresh, path.split(sep)[0], find);
+    if (!own.length) continue;
+    const description = metaFile && existsSync(metaFile) ? (JSON.parse(readFileSync(metaFile, 'utf8')).description ?? '') : '';
+    let s = total({ calls: own, skills });
+    const who = metaFile ? attribute({ description }) : attribute({ branches: [...s.branches], skills: [...skills] });
+    if (description && who.issues.length) {
+      if (own.length * 2 <= fresh.length) continue;
+      s = total({ calls: fresh, skills });
+    }
+    out.push({ file: path, description, ...s, ...who });
+  }
+  return out;
 }
 
 const branchIssue = (b) => {

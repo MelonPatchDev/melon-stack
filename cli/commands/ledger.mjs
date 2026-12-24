@@ -1,6 +1,6 @@
 // melon ledger: what a PR actually cost, from session transcripts, not agents' estimates.
 import { getPr } from '../lib/github.mjs';
-import { collect, countBlocking, COUNTS, fmt, forPr, inputEquivalent, period, totalInputEq, zero } from '../lib/ledger.mjs';
+import { collect, countBlocking, COUNTS, fmt, forPr, inputEquivalent, period, PROJECTS, totalInputEq, zero } from '../lib/ledger.mjs';
 import { dirname } from 'node:path';
 import { ghJson, tryRun } from '../lib/sh.mjs';
 import { closedIssues } from '../lib/rules.mjs';
@@ -12,6 +12,8 @@ melon ledger --since YYYY-MM-DD [--until YYYY-MM-DD] [--projects <dir>]
   on the PR's branch or a branch starting "<n>-". Reports calls, peak context, raw input/cache/output tokens and an input-equivalent
   total (output 5x, 5m cache writes 1.25x, 1h writes 2x, cache reads 0.025x to 0.1x by model), plus review rounds and blocking
   findings from the verdict comments.
+  A session counts wherever it was started: a call belongs to this repo when its tool inputs name
+  a path in it, one of its worktrees, or its owner/name on GitHub, else by the session's folder.
   Only sessions run on this machine leave transcripts in ~/.claude/projects; run the ledger
   where the agents ran (cloud sessions keep their own).
   --line      print only the daily-log ledger text (melon merge uses this)
@@ -77,6 +79,10 @@ function periodReport(args, config) {
     const d = (p.mergedAt ?? '').slice(0, 10);
     return d >= since && d <= until;
   }).length;
+  if (!attributed.length && !overhead.length) {
+    console.log(`No session in this period worked on this repo, as far as the transcripts in ${args.flags.projects ?? PROJECTS} show: its cost is unknown, not zero.`);
+    return 0;
+  }
   const a = totalInputEq(attributed);
   const o = totalInputEq(overhead);
   const per = (n) => (merged ? fmt(Math.round(n / merged)) : '—');
@@ -102,6 +108,10 @@ export function main(args, config) {
   const l = ledgerFor(number, config, args.flags.projects);
   if (args.flags.line) {
     console.log(ledgerLine(l));
+    return 0;
+  }
+  if (!l.transcripts.length) {
+    console.log(`No session worked on #${number}, as far as the transcripts in ${args.flags.projects ?? PROJECTS} show: its cost is unknown, not zero.`);
     return 0;
   }
   console.log(`#${number} (issues ${l.issues.map((i) => `#${i}`).join(', ') || 'none'}): ${l.transcripts.length} transcript(s)`);

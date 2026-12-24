@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { attribute, collect, countBlocking, encodeProjectDir, forPr, inputEquivalent, period, readWeight, summarize } from '../lib/ledger.mjs';
 import { tempDir } from './temp.mjs';
@@ -132,4 +133,90 @@ test('summarize records the skills a session ran, by tool call or slash command'
     JSON.stringify({ type: 'assistant', message: { id: 'a', content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'grilling' } }], usage: { input_tokens: 1 } } }),
   ].join('\n');
   assert.deepEqual([...summarize(text).skills].sort(), ['grilling', 'melon-concept']);
+});
+
+/**
+ * A parent workspace holding two repos, `app` (with a worktree outside it, on 12-fix) and `other`,
+ * and a transcript folder. `session(file, calls)` writes one from the workspace folder; a call is
+ * [id, tool input] or [id, tool input, { cwd, gitBranch }].
+ */
+function workspace() {
+  const ws = realpathSync(tempDir('ledger-ws-'));
+  const git = (dir, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: join(ws, dir) });
+  for (const [dir, slug] of [['app', 'acme/app'], ['other', 'acme/other']]) {
+    mkdirSync(join(ws, dir));
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'x');
+    git(dir, 'remote', 'add', 'origin', `https://github.com/${slug}.git`);
+  }
+  git('app', 'worktree', 'add', '-q', '-b', '12-fix', join(ws, 'trees', 'fix'));
+  const projects = join(ws, 'projects');
+  const usage = { input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 };
+  const session = (file, calls, description) => {
+    const path = join(projects, file);
+    mkdirSync(dirname(path), { recursive: true });
+    const line = ([id, input, extra]) => JSON.stringify({ type: 'assistant', cwd: ws, gitBranch: '', timestamp: '2026-03-01T00:00Z', message: { id, usage, content: input ? [{ type: 'tool_use', name: 'T', input }] : [{ type: 'text', text: 'ok' }] }, ...extra });
+    writeFileSync(path, calls.map(line).join('\n'));
+    if (description) writeFileSync(path.replace(/\.jsonl$/, '.meta.json'), JSON.stringify({ description }));
+  };
+  return { ws, git, projects, session, collect: () => collect(join(ws, 'app'), projects) };
+}
+const branches = (t) => Object.fromEntries([...t.byBranch].map(([b, c]) => [b, c.calls]));
+
+test('collect: a session started in a parent folder counts for the calls that worked on this repo, on the worktree\'s branch', () => {
+  const w = workspace();
+  w.session('-ws/s1.jsonl', [
+    ['a', null], // before the first sign: goes with it
+    ['b', { command: `cd ${w.ws}/trees/fix && npm test` }],
+    ['c', null],
+    ['d', { file_path: `${w.ws}/other/a.js` }],
+    ['e', null],
+    ['f', { command: 'gh pr view 3 -R acme/app' }],
+    ['g', { command: 'gh pr view 3 --repo acme/other' }],
+    ['h', { command: `ls ${w.ws}/app-two /usr/bin`, content: `${w.ws}/app/x` }], // no sign: stays with other
+  ]);
+  w.session('-ws/s2.jsonl', [['i', { command: `cd ${w.ws}/other && ls` }], ['j', null]]);
+  w.session('-ws/s3.jsonl', [['k', null]]);
+  const found = w.collect();
+  assert.deepEqual(found.map((t) => [t.file, branches(t)]), [['-ws/s1.jsonl', { '12-fix': 3, '': 1 }]]);
+  assert.equal(forPr(found, { issues: [12], branch: '12-fix' })[0].calls, 3);
+});
+
+test('collect: another repo whose folder name starts the same, or whose branch has the same number, is not this one', () => {
+  const w = workspace();
+  mkdirSync(join(w.ws, 'app-two'));
+  w.git('app-two', 'init', '-q');
+  w.session(join(encodeProjectDir(join(w.ws, 'app-two')), 's1.jsonl'), [['a', null, { cwd: join(w.ws, 'app-two'), gitBranch: '12-x' }]]);
+  w.session('-o/s2.jsonl', [['b', { command: `cat ${w.ws}/app/README.md` }, { cwd: join(w.ws, 'other'), gitBranch: '12-x' }], ['c', null, { cwd: join(w.ws, 'other'), gitBranch: '12-x' }]]);
+  assert.deepEqual(w.collect().map(branches), [{ '': 1 }]);
+});
+
+test('collect: an agent named for an issue counts whole in the repo it mostly worked on, and not in another', () => {
+  const w = workspace();
+  const [app, other] = [{ command: `cd ${w.ws}/app && ls` }, { command: `cd ${w.ws}/other && ls` }];
+  w.session('-ws/s/subagents/agent-1.jsonl', [['a', app], ['b', app], ['c', other]], 'builder #12');
+  w.session('-ws/s/subagents/agent-2.jsonl', [['d', other], ['e', other], ['f', app]], 'builder #12');
+  assert.deepEqual(w.collect().map((t) => [t.role, t.calls]), [['builder', 3]]);
+});
+
+test('collect: a call copied into a resumed session or a fork is counted once', () => {
+  const w = workspace();
+  const at = { command: `cd ${w.ws}/app && ls` };
+  w.session('-ws/s/subagents/agent-1.jsonl', [['a', at], ['b', at], ['c', at]], 'reviewer #12');
+  w.session('-ws/s.jsonl', [['a', at], ['b', at]]);
+  assert.deepEqual(w.collect().map((t) => [t.role, t.calls]), [['session', 2], ['reviewer', 1]]);
+});
+
+test('collect: work in a worktree that has been removed since still counts, on its branch', () => {
+  const w = workspace();
+  w.session('-ws/s.jsonl', [['a', { command: `cd ${w.ws}/app && git worktree add -b 13-gone ../trees/gone origin/main` }]]);
+  w.session('-ws/s/subagents/agent-1.jsonl', [['b', { command: `cd ${w.ws}/trees/gone && npm test` }], ['c', null]]);
+  assert.deepEqual(w.collect().map(branches), [{ '': 1 }, { '13-gone': 2 }]);
+});
+
+test('collect: lines longer than a read, and characters split between two reads, are read whole', () => {
+  const w = workspace();
+  const long = '\u00e9'.repeat(1_500_000);
+  w.session('-ws/s.jsonl', [['a', { command: `cd ${w.ws}/app # ${long}` }], ['b', { command: `cd ${w.ws}/other` }], ['c', { command: `cd ${w.ws}/app` }]]);
+  assert.equal(w.collect()[0].calls, 2);
 });
