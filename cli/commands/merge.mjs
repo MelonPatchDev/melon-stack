@@ -2,6 +2,7 @@
 // The person or agent running it makes no quality judgment; the gate and CI do.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { getRecords, sayIgnored, undecided, undecidedText } from '../lib/comments.mjs';
 import { ciState, comment, getIssue, getPr, listOpenPrs } from '../lib/github.mjs';
 import { causedBy, closedIssues, impactSummary, latestCheck, ledgerLine as bodyLedger, localDate, tierFromLabels } from '../lib/rules.mjs';
 import { gh, ghJson, git, tryRun } from '../lib/sh.mjs';
@@ -102,11 +103,23 @@ function readState(file) {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { sMergesSinceMainCi: 0 };
 }
 
-/** The daily-log issue that already has a line for #n, if any (recent logs, open or closed). */
+/**
+ * The daily-log issue that already has a line for #n, if any (recent logs, open or closed). Throws
+ * when a line may be one but its author's access couldn't be read: logging again could repeat it.
+ */
 function loggedOn(config, number) {
   const { label } = record(config, 'dailyLog');
-  const logs = ghJson(['issue', 'list', '--state', 'all', '--label', label, '--json', 'number,comments', '--limit', '7']) ?? [];
-  return logs.find((i) => (i.comments ?? []).some((c) => (c.body ?? '').startsWith(`- #${number} `)))?.number ?? null;
+  const logs = ghJson(['issue', 'list', '--state', 'all', '--label', label, '--json', 'number', '--limit', '7']) ?? [];
+  const maybe = [];
+  const has = (i) => {
+    const { records, unread, ignored } = getRecords(i.number, config, new RegExp(`^- #${number} `));
+    sayIgnored(ignored);
+    maybe.push(...unread);
+    return records.length > 0;
+  };
+  const found = logs.find(has)?.number ?? null;
+  if (found === null && maybe.length) throw new Error(`#${number} not logged: ${undecidedText(maybe)}`);
+  return found;
 }
 
 /** Deletes the PR's branch on origin only; never fails the merge. */
@@ -144,19 +157,25 @@ function behind(number, pr, branch, config) {
  * full check with nothing left out, or the newest run of the CI workflow. A failure recorded after
  * the pass outweighs it; a partial pass proves too little either way. `found` says what there is.
  */
-function fullCheckOn(pr, config) {
+function fullCheckOn({ pr, records: posted, unread }, config) {
   const head = pr.headRefOid;
-  const records = pr.comments.flatMap((c) => latestCheck([c]) ?? []).filter((r) => head.startsWith(r.sha));
+  const checksIn = (list) => list.flatMap((c) => latestCheck([c]) ?? []).filter((r) => head.startsWith(r.sha));
   const complete = (r) => r.result === 'PASS' && /^full:/.test(r.mode) && !/; (not run|skipped):/.test(r.mode);
-  const deciding = records.findLast((r) => r.result === 'FAIL' || complete(r));
-  if (deciding && complete(deciding)) return { ok: true, skippedTests: /skipped tests: ([^;)]+)/.exec(deciding.mode)?.[1] };
-  const last = deciding ?? records.at(-1);
+  const decidingIn = (checks) => checks.findLast((r) => r.result === 'FAIL' || complete(r));
+  const passes = (list) => {
+    const deciding = decidingIn(checksIn(list));
+    return deciding !== undefined && complete(deciding);
+  };
+  const unsure = undecided(passes, posted, unread);
+  const records = checksIn(posted);
+  const last = decidingIn(records) ?? records.at(-1);
+  if (passes(posted) && !unsure.length) return { ok: true, skippedTests: /skipped tests: ([^;)]+)/.exec(last.mode)?.[1] };
   const found = last ? `recorded: ${last.result} ${last.mode}` : 'none recorded';
   try {
     const runs = ghJson(['run', 'list', '--workflow', config.ci.workflow, '--commit', head, '--json', 'status,conclusion', '--limit', '1']) ?? [];
-    return { ok: runs[0]?.status === 'completed' && runs[0].conclusion === 'success', found };
+    return { ok: runs[0]?.status === 'completed' && runs[0].conclusion === 'success', found, unsure };
   } catch (err) {
-    return { ok: false, found: `${found}; CI not read: ${err.message.split('\n')[0]}` };
+    return { ok: false, found: `${found}; CI not read: ${err.message.split('\n')[0]}`, unsure };
   }
 }
 
@@ -273,7 +292,11 @@ export function main(args, config) {
     return 1;
   }
   if (tier !== 's' && !needsCi) {
-    const full = fullCheckOn(pr, config);
+    const full = fullCheckOn(gate, config);
+    if (!full.ok && full.unsure.length) {
+      console.log(`Blocked: ${undecidedText(full.unsure)}.`);
+      return 1;
+    }
     if (!full.ok) {
       const fix = config.checks.length
         ? `In its worktree: melon check --full --record ${number}, then run again.`

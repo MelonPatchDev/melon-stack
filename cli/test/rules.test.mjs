@@ -351,3 +351,17 @@ test('planAgreedAfterPlan: agreement must follow the first TEST PLAN', () => {
   assert.equal(planAgreedAfterPlan([{ body: 'PLAN AGREED', createdAt: '1' }, { body: 'TEST PLAN', createdAt: '2' }]), false);
   assert.equal(planAgreedAfterPlan([{ body: 'PLAN AGREED', createdAt: '1' }]), false);
 });
+
+test('markers count at the start of a comment, in every reader', () => {
+  const at = (body) => [{ body, createdAt: '1' }];
+  const sha = 'abc1234';
+  for (const [marker, read] of [
+    [`REVIEW VERDICT: APPROVE @ ${sha}`, (c) => latestVerdict(c) !== null],
+    [`MELON CHECK: PASS @ ${sha} (full: test)`, (c) => latestCheck(c) !== null],
+    ['TEST PLAN for #1', (c) => hasMarker(c, 'TEST PLAN')],
+    ['PLAN AGREED', (c) => planAgreedAfterPlan([{ body: 'TEST PLAN', createdAt: '0' }, ...c])],
+  ]) {
+    assert.equal(read(at(`${marker}\nmore`)), true, marker);
+    assert.equal(read(at(`Notes\n${marker}`)), false, marker);
+  }
+});
