@@ -325,7 +325,7 @@ export function period(transcripts, { since, until = '9999-99-99' }) {
  */
 export function countBlocking(body) {
   const text = body ?? '';
-  const stated = /^REVIEW VERDICT:\s*CHANGES\b[^\n]*\((\d+)\s+blocking\)/im.exec(text);
+  const stated = /^REVIEW VERDICT:\s*CHANGES\b[^\n]*\((\d+)\s+blocking\)/i.exec(text);
   if (stated) return Number(stated[1]);
   const lines = text.split('\n');
   const start = lines.findIndex((l) => /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?Blocking\b/i.test(l));

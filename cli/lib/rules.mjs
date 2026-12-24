@@ -151,8 +151,9 @@ export function todoViolations(file, pattern) {
   return out;
 }
 
-const VERDICT = /^REVIEW VERDICT:\s*(APPROVE|CHANGES)\s*@\s*([0-9a-f]{7,40})/m;
-const CHECK = /^MELON CHECK:\s*(PASS|FAIL)\s*@\s*([0-9a-f]{7,40})(?:\s*\(([^)]*)\))?/m;
+// A marker counts only as the very start of a comment (no `m` flag here).
+const VERDICT = /^REVIEW VERDICT:\s*(APPROVE|CHANGES)\s*@\s*([0-9a-f]{7,40})/;
+const CHECK = /^MELON CHECK:\s*(PASS|FAIL)\s*@\s*([0-9a-f]{7,40})(?:\s*\(([^)]*)\))?/;
 
 /** The latest comment matching `re`, parsed. Comments are in posting order. */
 function latest(comments, re, map) {
@@ -172,14 +173,14 @@ export const latestCheck = (comments) =>
 /** PLAN AGREED counts only when posted after the first TEST PLAN (comments in posting order). */
 export function planAgreedAfterPlan(comments) {
   const at = (c) => c.createdAt ?? '';
-  const plans = comments.filter((c) => /^TEST PLAN\b/m.test(c.body ?? ''));
+  const plans = comments.filter((c) => /^TEST PLAN\b/.test(c.body ?? ''));
   if (!plans.length) return false;
   const first = plans.map(at).sort()[0];
-  return comments.some((c) => /^PLAN AGREED\b/m.test(c.body ?? '') && at(c) >= first);
+  return comments.some((c) => /^PLAN AGREED\b/.test(c.body ?? '') && at(c) >= first);
 }
 
 export const hasMarker = (comments, marker) =>
-  comments.some((c) => new RegExp(`^${marker}\\b`, 'm').test(c.body ?? ''));
+  comments.some((c) => new RegExp(`^${marker}\\b`).test(c.body ?? ''));
 
 /** Issue numbers a PR body closes (`Closes #12`, `Fixes #3, #4`). */
 export function closedIssues(body) {

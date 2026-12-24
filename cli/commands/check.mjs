@@ -143,6 +143,7 @@ async function acquireLock(repo) {
   // Signal handlers keep node alive past a running check; it then sees the signal and stops.
   process.once('SIGINT', () => process.exit(130));
   process.once('SIGTERM', () => process.exit(143));
+  process.once('SIGHUP', () => process.exit(129)); // the terminal closed
   // The lock only spares the machine, so a home that can't hold it doesn't stop the checks.
   const unlocked = (e) => console.log(`! no lock: can't write ${path} (${e.code}); this check may overlap with others`);
   try {
@@ -171,7 +172,7 @@ async function acquireLock(repo) {
           return unlocked(e);
         }
         guarded += 1;
-        if (guarded === TRIES) console.log(`waiting: a take-over of the melon check lock was cut short. If no melon check is running, delete ${path}.takeover`);
+        if (guarded === TRIES) console.log(`waiting: a take-over of the melon check lock was cut short. Delete ${path}.takeover to continue; it's safe when every running melon check is showing this message`);
       } else {
         guarded = 0;
       }
