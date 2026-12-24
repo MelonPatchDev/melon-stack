@@ -2285,6 +2285,24 @@ test('status: parked issues are in no list; one line counts them, also in --shor
   }
 });
 
+test('gate: an open acceptance box does not stop it: CI may only start at the merge', () => {
+  const t = setup();
+  t.setState((s) => { s.prs[8].body += '\n## Acceptance criteria\n- [x] the list sorts\n- [ ] CI run green (pending the run)\n'; });
+  assert.equal(t.run('gate', '8').code, 0);
+});
+
+test('status: an item that waits on a needs-owner one is flagged; other dependencies are not', () => {
+  const t = setup();
+  t.setState((s) => {
+    s.issues[109].labels.push('needs-owner');
+    s.issues[111] = { ...s.issues[107], number: 111, title: 'Issue 111' };
+    s.issues[112] = { ...s.issues[107], number: 112, title: 'Issue 112', body: 'Depends on: #21' };
+  });
+  const { out } = t.run('status');
+  assert.match(out, /- #111 .* waits on #109 · WARN #109 needs the owner: ship a default there, or drop the dependency/);
+  assert.match(out, /- #112 .* waits on #21$/m);
+});
+
 test('labels: parked reads as the intake state (#92)', () => {
   const t = setup();
   t.run('labels', '--apply');

@@ -68,7 +68,7 @@ These are opinions, not a craft manual: each corrects a default that costs this 
 6. **No seam without a second adapter;** a test double counts as one. One implementation and no test that swaps it is indirection, not flexibility. *(Counters abstracting "for later".)*
 7. **Migrate callers, then delete the old path.** No compatibility shims within one repo. *(Counters keeping both.)*
 8. **Attack the premise.** After two failed fixes that share a premise, test the premise. *(Counters fix loops.)*
-9. **Decide reversible calls; ask only for owner-only actions** (money, accounts and keys, legal, commercial use, new user data). *(Counters asking.)*
+9. **Decide; an action is the owner's by effect, not topic:** it spends or earns money, opens an account or key, adds a third party or user data, changes a promise (terms, policy, prices, dates), needs a fact only they have, or can't be undone. Other work never waits: ship a default one switch reverses; only the acting PR gets `needs-owner`. *(Counters asking.)*
 10. **Unknown is a value.** Never invent data; store unknown and flag it. *(Counters plausible guesses.)*
 11. **The code is the documentation.** Never commit decision logs, ADRs, specs, roadmaps or summaries. When work merges, each decision it implemented *graduates* into a test, type, lint or gate rule, ground rule or reference-doc line, and leaves the decision log; the reasoning stays on the issue or PR. *(Counters writing history into the repo.)*
 12. **Encode lessons in structure.** A recurring mistake becomes a type, lint, gate rule or test, not more prose. *(Counters adding rules to read.)*
