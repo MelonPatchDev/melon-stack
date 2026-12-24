@@ -1,7 +1,7 @@
 // melon context: how full an agent's context is now, from its own session transcript. Agents
 // can't see their context size; this lets a builder decide to hand back at a milestone.
 import { readFileSync } from 'node:fs';
-import { collect, fmt, summarize } from '../lib/ledger.mjs';
+import { collectAll, fmt, summarize } from '../lib/ledger.mjs';
 import { transcriptRoot } from './ledger.mjs';
 
 export const help = `melon context <issue> [--role builder|reviewer|…] [--limit <tokens>] [--projects <dir>] [--quiet]
@@ -56,12 +56,14 @@ export function main(args, config) {
     return 2;
   }
   const role = typeof args.flags.role === 'string' ? args.flags.role : null;
-  const mine = collect(transcriptRoot(config), args.flags.projects)
-    .filter((t) => t.issues.includes(issue) && (!role || t.role === role))
+  const wanted = (t) => t.issues.includes(issue) && (!role || t.role === role);
+  const { transcripts, unplaced } = collectAll(transcriptRoot(config), args.flags.projects);
+  const mine = transcripts
+    .filter(wanted)
     .sort((a, b) => String(a.last ?? '').localeCompare(String(b.last ?? '')));
   const t = mine.at(-1);
   if (!t) {
-    console.log(`No transcript found for #${issue}${role ? ` (${role})` : ''}.`);
+    console.log(`No transcript found for #${issue}${role ? ` (${role})` : ''}${unplaced.some(wanted) ? ', but one whose repo is unclear: pass --transcript' : ''}.`);
     return 0;
   }
   return report(`${t.role} #${issue}`, t, limit, quiet);

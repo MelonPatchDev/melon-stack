@@ -55,8 +55,8 @@ function* linesOf(file) {
   }
 }
 
-// The tool inputs that say where a call worked. Not file contents, which can name anything.
-const PLACES = ['command', 'file_path', 'path', 'notebook_path', 'prompt'];
+// The tool inputs that say where a call worked, with `command` and `prompt`. Not file contents, which can name anything.
+const FILES = ['file_path', 'path', 'notebook_path'];
 
 /** A transcript's API calls, one per message id, and the skills it ran. */
 function parse(lines) {
@@ -74,9 +74,12 @@ function parse(lines) {
     const id = o.message?.id ?? o.requestId;
     if (o.type !== 'assistant' || !o.message?.usage) continue;
     let c = calls.get(id);
-    if (!c) calls.set(id, (c = { id, usage: o.message.usage, model: o.message.model, branch: o.gitBranch ?? '', cwd: o.cwd, at: o.timestamp, places: [] }));
+    if (!c) calls.set(id, (c = { id, usage: o.message.usage, model: o.message.model, branch: o.gitBranch ?? '', cwd: o.cwd, at: o.timestamp, files: [], command: '', prompt: '' }));
     for (const block of Array.isArray(o.message.content) ? o.message.content : []) {
-      if (block?.type === 'tool_use') c.places.push(...PLACES.map((k) => block.input?.[k]).filter((v) => typeof v === 'string'));
+      if (block?.type !== 'tool_use') continue;
+      const text = (k) => (typeof block.input?.[k] === 'string' ? block.input[k] : '');
+      c.files.push(...FILES.map(text).filter(Boolean));
+      for (const k of ['command', 'prompt']) if (text(k)) c[k] += `${text(k)}\n`;
     }
   }
   return { calls: [...calls.values()], skills };
@@ -158,35 +161,60 @@ export function attribute({ description = '', branches = [], skills = [] }) {
 }
 
 /**
- * The calls that worked on this repo, each with the branch it worked on. A call belongs where its
- * tool inputs point, else to the repo its session's folder is in, else to wherever the session
- * worked last (calls before the first sign, to that one): an agent's folder can stay a parent
- * workspace for its whole run while every command goes to a worktree.
+ * Where each call worked: { ours, branch }, or null when nothing in the transcript says. A call belongs
+ * to one repo: the first it works in (a file it opens, a folder it goes to), else the first it
+ * mentions, else its session's folder, else where the session worked last. An agent's folder can stay
+ * a parent workspace for its whole run while every command goes to a worktree. A mention doesn't move
+ * the calls after it; it speaks for them only when nothing else in the transcript does.
  */
-function ownCalls(calls, dir, find) {
-  const seen = calls.map((c) => find.named(c.places, c.cwd) ?? (c.cwd ? find.folder(c.cwd, c.branch) : find.projectDir(dir, c.branch)));
-  let here = seen.find(Boolean);
-  const own = [];
-  calls.forEach((c, i) => {
-    here = seen[i] ?? here;
-    if (here?.ours) own.push({ ...c, branch: here.branch });
+function placeCalls(calls, dir, find) {
+  const seen = calls.map((c) => {
+    const { at, names } = find.call(c);
+    return { at, names, moves: at ?? (c.cwd ? find.folder(c.cwd, c.branch) : find.projectDir(dir, c.branch)) };
   });
-  return own;
+  let here = seen.find((s) => s.moves)?.moves ?? seen.find((s) => s.names)?.names ?? null;
+  return seen.map((s) => {
+    here = s.moves ?? here;
+    return s.at ?? s.names ?? here;
+  });
 }
 
 /**
  * Every transcript that worked on the repo at `repoRoot` or one of its worktrees, wherever its
  * session was started, with only the calls it made there. An agent named for an issue ("builder
- * #12") worked on one repo: it counts whole when most of its calls are here, else not at all. Only
- * sessions run on this machine leave transcripts here; cloud sessions keep theirs where they ran.
+ * #12") worked on one repo: it counts whole where most of its calls are (an even split: where it
+ * started), and not at all elsewhere. Only sessions run on this machine leave transcripts here; cloud
+ * sessions keep theirs where they ran.
+ * `unplaced`: transcripts left out though they may be this repo's (nothing says where they worked, or
+ * a named agent with fewer calls here, `here` of them). `unread`: files that couldn't be read.
  */
-export function collect(repoRoot, projectsDir = PROJECTS) {
-  if (!existsSync(projectsDir)) return [];
+export function collectAll(repoRoot, projectsDir = PROJECTS) {
+  const out = [];
+  const unplaced = [];
+  const unread = [];
+  if (!existsSync(projectsDir)) return { transcripts: out, unplaced, unread };
   const files = [];
-  const add = (path, metaFile) => files.push({ path, metaFile, born: statSync(join(projectsDir, path)).birthtimeMs });
+  const stat = (path) => {
+    const s = statSync(path, { throwIfNoEntry: false });
+    if (!s) unread.push(path);
+    return s;
+  };
+  const add = (path, metaFile) => {
+    const s = stat(join(projectsDir, path));
+    if (s) files.push({ path, metaFile, born: s.birthtimeMs });
+  };
+  const describe = (metaFile) => {
+    if (!metaFile || !existsSync(metaFile)) return '';
+    try {
+      return JSON.parse(readFileSync(metaFile, 'utf8')).description ?? '';
+    } catch {
+      unread.push(metaFile);
+      return '';
+    }
+  };
   for (const dir of readdirSync(projectsDir)) {
     const base = join(projectsDir, dir);
-    if (!statSync(base).isDirectory()) continue;
+    if (!stat(base)?.isDirectory()) continue;
     for (const entry of readdirSync(base)) {
       if (entry.endsWith('.jsonl')) add(join(dir, entry));
       const subDir = join(base, entry, 'subagents');
@@ -201,24 +229,28 @@ export function collect(repoRoot, projectsDir = PROJECTS) {
   files.sort((a, b) => Boolean(a.metaFile) - Boolean(b.metaFile) || a.born - b.born);
   const find = repoFinder(repoRoot, encodeProjectDir);
   const counted = new Set();
-  const out = [];
   for (const { path, metaFile } of files) {
     const { calls, skills } = parse(linesOf(join(projectsDir, path)));
     const fresh = calls.filter((c) => !counted.has(c.id));
     fresh.forEach((c) => counted.add(c.id));
-    const own = ownCalls(fresh, path.split(sep)[0], find);
-    if (!own.length) continue;
-    const description = metaFile && existsSync(metaFile) ? (JSON.parse(readFileSync(metaFile, 'utf8')).description ?? '') : '';
-    let s = total({ calls: own, skills });
+    if (!fresh.length) continue;
+    const at = placeCalls(fresh, path.split(sep)[0], find);
+    const own = fresh.flatMap((c, i) => (at[i]?.ours ? [{ ...c, branch: at[i].branch }] : []));
+    if (!own.length && at.some(Boolean)) continue; // another repo's
+    const description = describe(metaFile);
+    const s = total({ calls: own, skills });
     const who = metaFile ? attribute({ description }) : attribute({ branches: [...s.branches], skills: [...skills] });
-    if (description && who.issues.length) {
-      if (own.length * 2 <= fresh.length) continue;
-      s = total({ calls: fresh, skills });
-    }
-    out.push({ file: path, description, ...s, ...who });
+    const whole = () => ({ file: path, description, ...total({ calls: fresh, skills }), ...who });
+    const isNamed = description && who.issues.length;
+    const mostly = own.length * 2 > fresh.length || (own.length * 2 === fresh.length && at[0]?.ours);
+    if (!own.length || (isNamed && !mostly)) unplaced.push({ ...whole(), here: own.length });
+    else out.push(isNamed ? whole() : { file: path, description, ...s, ...who });
   }
-  return out;
+  return { transcripts: out, unplaced, unread };
 }
+
+/** The transcripts alone, for callers that don't report what was left out. */
+export const collect = (repoRoot, projectsDir) => collectAll(repoRoot, projectsDir).transcripts;
 
 const branchIssue = (b) => {
   const n = /^(\d+)-/.exec(b ?? '')?.[1];

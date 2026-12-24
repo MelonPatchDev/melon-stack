@@ -901,9 +901,25 @@ test('ledger: when no session matches, it says the cost is unknown instead of pr
   for (const args of [['7'], ['--since', '2026-01-01']]) {
     const r = t.run('ledger', ...args, '--projects', projects);
     assert.equal(r.code, 0, r.out);
-    assert.match(r.out, /^No session .* transcripts in \S+projects show: its cost is unknown, not zero\.\n$/);
+    assert.match(r.out, /^Found no session .*\. The cost is unknown, not zero \(transcripts in \S+projects\)\.\n$/);
   }
   assert.match(t.run('ledger', '7', '--line', '--projects', projects).out, /^no transcripts found, 0 rounds/);
+});
+
+test('ledger, context: an agent whose repo is unclear is named, not passed over', () => {
+  const t = setup();
+  const projects = join(t.work, '..', 'projects');
+  mkdirSync(join(projects, '-x', 's', 'subagents'), { recursive: true });
+  const file = join(projects, '-x', 's', 'subagents', 'agent-1');
+  writeFileSync(`${file}.jsonl`, JSON.stringify({ type: 'assistant', cwd: '/', timestamp: '2026-03-01T00:00Z', message: { id: 'a', usage: { input_tokens: 5 }, content: [{ type: 'tool_use', name: 'Bash', input: { command: 'cd "$DIR" && npm test' } }] } }));
+  writeFileSync(`${file}.meta.json`, JSON.stringify({ description: 'builder #107' }));
+  let r = t.run('ledger', '7', '--projects', projects);
+  assert.match(r.out, /! not counted: builder #107 \(1 calls, nothing says in which repo\)/);
+  assert.match(r.out, /1 transcript\(s\) don't say which repo they worked on\. The cost is unknown/);
+  assert.match(t.run('ledger', '7', '--line', '--projects', projects).out, /! not counted: builder #107/);
+  r = t.run('ledger', '--since', '2026-01-01', '--projects', projects);
+  assert.match(r.out, /1 transcript\(s\) don't say which repo/);
+  assert.match(t.run('context', '107', '--projects', projects).out, /No transcript found for #107, but one whose repo is unclear/);
 });
 
 test('context: the latest agent on an issue, and exit 1 over the limit', () => {

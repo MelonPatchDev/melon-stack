@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { attribute, collect, countBlocking, encodeProjectDir, forPr, inputEquivalent, period, readWeight, summarize } from '../lib/ledger.mjs';
+import { attribute, collect, collectAll, countBlocking, encodeProjectDir, forPr, inputEquivalent, period, readWeight, summarize } from '../lib/ledger.mjs';
 import { tempDir } from './temp.mjs';
 
 const call = (id, u, extra = {}) =>
@@ -159,7 +159,7 @@ function workspace() {
     writeFileSync(path, calls.map(line).join('\n'));
     if (description) writeFileSync(path.replace(/\.jsonl$/, '.meta.json'), JSON.stringify({ description }));
   };
-  return { ws, git, projects, session, collect: () => collect(join(ws, 'app'), projects) };
+  return { ws, git, projects, session, collect: (repo = 'app') => collect(join(ws, repo), projects), all: () => collectAll(join(ws, 'app'), projects) };
 }
 const branches = (t) => Object.fromEntries([...t.byBranch].map(([b, c]) => [b, c.calls]));
 
@@ -219,4 +219,67 @@ test('collect: lines longer than a read, and characters split between two reads,
   const long = '\u00e9'.repeat(1_500_000);
   w.session('-ws/s.jsonl', [['a', { command: `cd ${w.ws}/app # ${long}` }], ['b', { command: `cd ${w.ws}/other` }], ['c', { command: `cd ${w.ws}/app` }]]);
   assert.equal(w.collect()[0].calls, 2);
+});
+
+/** Calls counted for `app` and for `other`, by call id totals. */
+const split = (w) => ['app', 'other'].map((repo) => w.collect(repo).reduce((n, t) => n + t.calls, 0));
+
+test('collect: a call that names two repos counts in one, and so do the calls after it', () => {
+  const both = workspace();
+  both.session('-ws/s.jsonl', [['a', { prompt: `Work in ${both.ws}/other. Do not touch ${both.ws}/app.` }], ['b', null]]);
+  assert.deepEqual(split(both), [0, 2]);
+
+  // Where a command runs outweighs what it mentions, whichever comes first.
+  const runs = workspace();
+  runs.session('-ws/s.jsonl', [['a', { command: `X=${runs.ws}/other/x; cd ${runs.ws}/app && cat ${runs.ws}/other/y` }], ['b', null]]);
+  assert.deepEqual(split(runs), [2, 0]);
+});
+
+test('collect: a mention does not move the calls after it', () => {
+  const w = workspace();
+  w.session('-ws/s.jsonl', [['a', { command: `cd ${w.ws}/other && ls` }], ['b', { command: 'echo https://github.com/acme/app/issues/3' }], ['c', null], ['d', null]]);
+  assert.deepEqual(split(w), [1, 3]);
+});
+
+test('collect: an agent split evenly between two repos counts whole in the one it started in', () => {
+  const w = workspace();
+  const [app, other] = [{ command: `cd ${w.ws}/app && ls` }, { command: `cd ${w.ws}/other && ls` }];
+  w.session('-ws/s/subagents/agent-1.jsonl', [['a', app], ['b', other], ['c', app], ['d', other]], 'builder #12');
+  assert.deepEqual(split(w), [4, 0]);
+});
+
+test('collect: relative paths are resolved against the folder the session is in', () => {
+  for (const input of [
+    { command: 'cd trees/fix && npm test' },
+    { command: 'cd trees && cd ./fix && npm test' },
+    { command: 'cd "trees/fix" && npm test' },
+    { command: 'git -C trees/fix status' },
+    { command: 'npm --prefix trees/fix test' },
+    { file_path: 'trees/fix/a.js' },
+  ]) {
+    const w = workspace();
+    w.session('-ws/s.jsonl', [['a', input], ['b', null]]);
+    assert.deepEqual(w.collect().map(branches), [{ '12-fix': 2 }], JSON.stringify(input));
+  }
+});
+
+test('collect: a relative path inside the checkout the session is in keeps its recorded branch', () => {
+  const w = workspace();
+  w.session('-ws-app/s.jsonl', [['a', { command: 'cd src && ls' }, { cwd: join(w.ws, 'app'), gitBranch: '13-here' }], ['b', { command: `grep -C 3 x ${w.ws}/trees/fix/a.js` }, { cwd: join(w.ws, 'app'), gitBranch: '13-here' }]]);
+  assert.deepEqual(w.collect().map(branches), [{ '13-here': 1, '12-fix': 1 }]);
+});
+
+test('collectAll: work that cannot be placed, and files that cannot be read, are listed', () => {
+  const w = workspace();
+  const [app, other] = [{ command: `cd ${w.ws}/app && ls` }, { command: `cd ${w.ws}/other && ls` }];
+  w.session('-ws/s/subagents/agent-1.jsonl', [['a', { command: 'cd "$DIR" && npm test' }], ['b', null]], 'builder #12');
+  w.session('-ws/s/subagents/agent-2.jsonl', [['c', app], ['d', other], ['e', other]], 'builder #13');
+  w.session('-ws/s/subagents/agent-3.jsonl', [['f', other]], 'builder #14');
+  w.session('-ws/s/subagents/agent-4.jsonl', [['g', app]], 'builder #15');
+  writeFileSync(join(w.projects, '-ws/s/subagents/agent-4.meta.json'), '');
+  symlinkSync(join(w.ws, 'gone'), join(w.projects, 'dangling'));
+  const { transcripts, unplaced, unread } = w.all();
+  assert.deepEqual(unplaced.map((t) => [t.description, t.calls, t.here]), [['builder #12', 2, 0], ['builder #13', 3, 1]]);
+  assert.deepEqual(transcripts.map((t) => t.calls), [1]);
+  assert.deepEqual(unread.map((p) => p.slice(w.projects.length + 1)).sort(), ['-ws/s/subagents/agent-4.meta.json', 'dangling']);
 });
