@@ -28,6 +28,7 @@ Lives at the target repo's root. Every field is optional except where a command 
 | `pr.impactLabel` | `Idea` | merge | the bold label whose first sentence becomes the daily-log line |
 | `pr.changeQuestions` | S: `Idea`, `System`; M and H: `Idea`, `System`, `Patterns`, `Long term` | gate, status | bold labels each tier must answer in the PR (a placeholder comment counts as blank); `melon status` prints each open PR's `System` line |
 | `todo.pattern`, `todo.ignore` | TODO without `#n`; `**/*.md` | gate | regex applied to added lines; globs to skip |
+| `recordApps` | `[]` | gate, merge, ledger, waits | apps whose comments count as records, by login (`"example-app[bot]"`). List only one whose text strangers can't influence. People need no entry: they count by write access |
 | `ci.workflow` | `ci.yml` | merge | the CI workflow: dispatched on main per S batch; merge waits while a run of it on a PR's head is unfinished |
 | `ci.requiredFor` | `["m", "h"]` | merge | tiers that need green PR CI. An M or H tier left out needs a complete `melon check --full --record <pr>` pass on the exact head instead, or a passing run of `ci.workflow` on it. Either way the head must contain its base branch's tip, read again just before the merge; GitHub pins only the head, so a branch rule requiring up-to-date branches closes the last moment |
 | `ci.batchAfterSMerges` | `3` | merge | dispatch CI on main after this many S merges |
@@ -56,6 +57,8 @@ Lives at the target repo's root. Every field is optional except where a command 
 Override only what differs, for example `"records": { "ownerList": { "label": "owner" } }`. Work items declare dependencies with a `Depends on: #n` line (also `Blocked by:` or `After:`), which `melon status` reads.
 
 ## Markers the CLI reads
+A marker counts only at the very start of a comment, and only when its author has write access to the repo now (by GitHub's permission lookup, not `author_association`), or is an app in `recordApps`. Others are named in the output and don't count. When an author's access can't be read and their record could change the result, the command stops and says to try again. Reading others' access takes write access too.
+
 | Marker (first line of a comment) | Posted by | Read by |
 |---|---|---|
 | `MELON CHECK: PASS @ <sha> (<mode>: <checks>[; not run: <checks>])` | `melon check --record` | gate (S tier; `not run` means merge runs CI); merge (M/H without required CI: mode `full`, nothing `not run` or `skipped`, at the exact head) |

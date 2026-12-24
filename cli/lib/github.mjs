@@ -11,7 +11,6 @@ const PR_FIELDS = [
   'baseRefName',
   'isDraft',
   'state',
-  'comments',
   'statusCheckRollup',
   'updatedAt',
   'url',
@@ -21,7 +20,7 @@ const labelNames = (labels) => (labels ?? []).map((l) => l.name);
 
 export function getPr(number) {
   const pr = ghJson(['pr', 'view', String(number), '--json', PR_FIELDS]);
-  return { ...pr, labels: labelNames(pr.labels), comments: pr.comments ?? [] };
+  return { ...pr, labels: labelNames(pr.labels) };
 }
 
 /** Per-file status, additions, deletions and patch (REST; `gh pr view` has no status). */
@@ -33,11 +32,6 @@ export function getPrFiles(number) {
     deletions: f.deletions,
     patch: f.patch,
   }));
-}
-
-/** Every event on an issue or PR (commits, comments, labels), oldest first. */
-export function getTimeline(number) {
-  return ghApiList(`repos/{owner}/{repo}/issues/${number}/timeline?per_page=100`);
 }
 
 export function listOpenPrs() {
@@ -57,10 +51,6 @@ export function listOpenIssues(label, { body = false } = {}) {
   const args = ['issue', 'list', '--state', 'open', '--limit', '300', '--json', `number,title,labels,updatedAt${body ? ',body' : ''}`];
   if (label) args.push('--label', label);
   return ghJson(args).map((i) => ({ ...i, labels: labelNames(i.labels) }));
-}
-
-export function getIssueComments(number) {
-  return ghJson(['issue', 'view', String(number), '--json', 'comments']).comments ?? [];
 }
 
 export function comment(kind, number, body) {

@@ -1,5 +1,6 @@
 // melon waits: the time half of the ledger. The ledger says what a PR cost; this says where it sat.
-import { getPr, getTimeline } from '../lib/github.mjs';
+import { getTimeline, sayIgnored } from '../lib/comments.mjs';
+import { getPr } from '../lib/github.mjs';
 import { closedIssues, localDate, tierFromLabels } from '../lib/rules.mjs';
 import { ghJson } from '../lib/sh.mjs';
 import { duration, events, WAITS, waitsFor } from '../lib/waits.mjs';
@@ -31,8 +32,13 @@ function runsOn(branch, createdAt, config) {
 
 function measure(p, config) {
   const tier = tierFromLabels(p.labels).tier ?? '?';
-  const issues = closedIssues(p.body).map((n) => events(getTimeline(n)));
-  return { pr: p.number, tier, ...waitsFor({ tier, mergedAt: p.mergedAt, pr: events(getTimeline(p.number)), issues, runs: runsOn(p.headRefName, p.createdAt, config) }) };
+  const read = (n) => {
+    const { timeline, ignored } = getTimeline(n, config);
+    sayIgnored(ignored);
+    return events(timeline);
+  };
+  const issues = closedIssues(p.body).map(read);
+  return { pr: p.number, tier, ...waitsFor({ tier, mergedAt: p.mergedAt, pr: read(p.number), issues, runs: runsOn(p.headRefName, p.createdAt, config) }) };
 }
 
 function median(xs) {
