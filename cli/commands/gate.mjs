@@ -1,5 +1,5 @@
 // melon gate: every mechanical merge condition, checked by script so no agent reasons about it.
-import { getRecords, ignoredText } from '../lib/comments.mjs';
+import { getRecords, ignoredText, undecided, undecidedText } from '../lib/comments.mjs';
 import { matchesAny } from '../lib/glob.mjs';
 import { getIssue, getPr, getPrFiles, listOpenPrs } from '../lib/github.mjs';
 import {
@@ -44,6 +44,7 @@ export const help = `melon gate <pr> [--fix] [--json]
       M/H: a TEST PLAN and "REVIEW VERDICT: APPROVE @ <sha>" covering the head; H also needs
            PLAN AGREED posted after the TEST PLAN (an M builder doesn't wait for the plan)
   Comments count only from accounts with write access, or apps in recordApps; others are named.
+  One whose author's access can't be read, and that could change the result, fails the gate.
   A recorded sha covers the head when the PR's only commits since are merges (merging main in).
   A stale approval lists the paths changed since it; without an approval, the gate says how long
   ago the reviewer last posted, and whether to resume it (within an hour) or launch a fresh one.
@@ -73,7 +74,7 @@ const REVIEWER_CACHE_MINUTES = 60;
 /** How long ago the reviewer last posted, and whether to resume it or launch a fresh one. */
 function reviewerAge(comments) {
   const times = comments
-    .filter((c) => /\[reviewer #\d+\]|^(TEST PLAN|REVIEW VERDICT)\b/m.test(c.body ?? ''))
+    .filter((c) => /^(TEST PLAN|REVIEW VERDICT)\b|\[reviewer #\d+\]\s*$/.test(c.body ?? ''))
     .map((c) => Date.parse(c.createdAt ?? ''))
     .filter((t) => !Number.isNaN(t));
   if (!times.length) return '';
@@ -256,28 +257,37 @@ export function evaluate(number, config, { fix = false } = {}) {
 
   // Evidence for the tier.
   let ciNeeded = false;
-  const { records, ignored } = getRecords(number, config);
+  const { records, unread, ignored } = getRecords(number, config);
   const onIssues = tier === 's' ? [] : issues.map((i) => getRecords(i, config));
   ignored.push(...onIssues.flatMap((r) => r.ignored));
   if (ignored.length) warn('records not counted', ignoredText(ignored));
+  let unsure;
   if (tier === 's') {
-    const rec = latestCheck(records);
-    const recorded = rec?.result === 'PASS' && covers(rec.sha, head, cwd, main);
-    add(recorded, 'checks recorded for the head', rec ? `${rec.result} @ ${rec.sha.slice(0, 9)} (${rec.mode})` : 'run `melon check --record <pr>`');
+    const passes = (rec) => rec?.result === 'PASS' && covers(rec.sha, head, cwd, main);
     // A check that couldn't run locally, or was skipped, proved nothing: CI runs it instead (melon merge).
-    const notRun = [...(rec?.mode ?? '').matchAll(/(?:not run|skipped):\s*([^;)]+)/g)].map((m) => m[1].trim()).join(', ');
+    const missing = (rec) => [...(rec?.mode ?? '').matchAll(/(?:not run|skipped):\s*([^;)]+)/g)].map((m) => m[1].trim()).join(', ');
+    const rec = latestCheck(records);
+    const recorded = passes(rec);
+    add(recorded, 'checks recorded for the head', rec ? `${rec.result} @ ${rec.sha.slice(0, 9)} (${rec.mode})` : 'run `melon check --record <pr>`');
+    const notRun = missing(rec);
     if (recorded && notRun) {
       ciNeeded = true;
       warn('every check ran locally', `not run: ${notRun}; melon merge runs CI for this PR`);
     }
+    const answer = (list) => {
+      const r = latestCheck(list);
+      return passes(r) ? `pass ${missing(r)}` : 'fail';
+    };
+    unsure = undecided(answer, records, unread);
   } else {
     const all = [...onIssues.flatMap((r) => r.records), ...records];
     const planned = hasMarker(all, 'TEST PLAN');
     const agreed = planAgreedAfterPlan(all);
     add(planned, 'test plan posted', planned ? '' : 'reviewer posts TEST PLAN on the issue or PR');
     if (tier === 'h') add(agreed, 'test plan agreed', agreed ? '' : planned ? 'PLAN AGREED (builder, or the orchestrator when it settles) after the TEST PLAN' : 'needs a TEST PLAN first');
+    const approves = (verdict) => verdict?.verdict === 'APPROVE' && covers(verdict.sha, head, cwd, main);
     const v = latestVerdict(records);
-    const approved = v?.verdict === 'APPROVE' && covers(v.sha, head, cwd, main);
+    const approved = approves(v);
     let detail = v ? `${v.verdict} @ ${v.sha.slice(0, 9)}` : 'no verdict yet';
     if (v?.verdict === 'APPROVE' && !approved) {
       const changed = changedSince(v.sha, head, cwd, main);
@@ -285,10 +295,16 @@ export function evaluate(number, config, { fix = false } = {}) {
     }
     if (!approved) detail += reviewerAge(all);
     add(approved, 'reviewer approves the head', detail);
+    const plan = (list) => `${hasMarker(list, 'TEST PLAN')} ${tier === 'h' && planAgreedAfterPlan(list)}`;
+    unsure = [
+      ...undecided((list) => approves(latestVerdict(list)), records, unread),
+      ...undecided(plan, all, [...onIssues.flatMap((r) => r.unread), ...unread]),
+    ];
   }
+  if (unsure.length) add(false, "every deciding record's author read", undecidedText(unsure));
 
   const ok = results.every((r) => r.ok);
-  return { ok, tier, pr, records, files, results, ciNeeded };
+  return { ok, tier, pr, records, unread, files, results, ciNeeded };
 }
 
 export function main(args, config) {

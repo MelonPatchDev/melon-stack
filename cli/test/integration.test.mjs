@@ -2404,3 +2404,116 @@ test('waits: a verdict from an account without write access is not timed', () =>
   assert.match(r.out, /review 3\.0h · merge 3\.0h/);
   assert.match(r.out, /REVIEW VERDICT on #8 by visitor: no write access/);
 });
+
+/** Only `helper`'s access can't be read; the owner's still can. */
+const helperUnread = (s) => { s.permissions = { helper: 'write' }; s.failOn = ['api repos/{owner}/{repo}/collaborators/helper/']; };
+const tryAgain = /couldn't read their access \(.*It could change the result: try again/;
+
+test('gate: a record whose author cannot be read stops it when it could change the result, and only then', () => {
+  const t = setup();
+  const gate = (n, ...comments) => {
+    t.setState((s) => { helperUnread(s); s.prs[n].comments = comments; });
+    return t.run('gate', n);
+  };
+  const stopped = (r) => {
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /✗ every deciding record's author read — /);
+    assert.match(r.out, tryAgain);
+  };
+  const passed = (r) => assert.equal(r.code, 0, r.out);
+  const verdict = (v) => `REVIEW VERDICT: ${v} @ ${t.shaA}`;
+  const check = (v, mode = 'changed: unit') => `MELON CHECK: ${v} @ ${t.sha7} (${mode})`;
+
+  stopped(gate('8', by('owner', verdict('APPROVE')), by('helper', verdict('CHANGES'))));
+  stopped(gate('8', by('helper', verdict('APPROVE'))));
+  // Each unread record is weighed alone: a later approval can't hide the objection before it.
+  stopped(gate('8', by('owner', verdict('APPROVE')), by('helper', verdict('CHANGES')), by('helper', verdict('APPROVE'))));
+  passed(gate('8', by('helper', verdict('CHANGES')), by('owner', verdict('APPROVE'))));
+  passed(gate('8', by('owner', verdict('APPROVE')), by('helper', verdict('APPROVE'))));
+
+  stopped(gate('7', by('owner', check('PASS')), by('helper', check('FAIL'))));
+  stopped(gate('7', by('owner', check('PASS')), by('helper', check('PASS', 'changed: unit; not run: db'))));
+  passed(gate('7', by('helper', check('FAIL')), by('owner', check('PASS'))));
+  assert.equal(t.state().prs[7].state, 'OPEN');
+
+  t.setState((s) => { s.prs[7].comments = [by('owner', check('PASS')), by('helper', check('FAIL'))]; });
+  assert.equal(t.run('merge', '7', '--ledger', 'x').code, 1);
+  assert.equal(t.state().prs[7].state, 'OPEN');
+
+  // Read again, the objection counts; from a confirmed outsider it doesn't.
+  t.setState((s) => { s.failOn = []; });
+  assert.match(t.run('gate', '7').out, /✗ checks recorded for the head — FAIL/);
+  t.setState((s) => { s.permissions = { helper: 'read' }; });
+  passed(t.run('gate', '7'));
+});
+
+test('gate: a test plan whose author cannot be read asks to try again', () => {
+  const t = setup();
+  t.setState((s) => { helperUnread(s); s.issues[108].comments[0].user = 'helper'; });
+  const r = t.run('gate', '8');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /author read — TEST PLAN on #108 by helper: /);
+  assert.match(r.out, tryAgain);
+});
+
+test('gate: an account GitHub does not know is no access, not a failed read', () => {
+  const t = setup();
+  t.setState((s) => { s.permissions = { helper: null }; s.prs[8].comments.push(by('helper', `REVIEW VERDICT: CHANGES @ ${t.shaA}`)); });
+  const r = t.run('gate', '8');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /by helper: the account is gone/);
+});
+
+test('gate: an access lookup that hangs is a failed one', () => {
+  const t = setup();
+  t.setState((s) => {
+    s.onCall = { 'api repos/{owner}/{repo}/collaborators/helper/': 'exec sleep 20 2>/dev/null' };
+    s.prs[8].comments.push(by('helper', `REVIEW VERDICT: CHANGES @ ${t.shaA}`));
+  });
+  const from = Date.now();
+  const r = t.run('gate', '8');
+  assert.ok(Date.now() - from < 18_000, 'did not wait for it');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, tryAgain);
+});
+
+test('merge: a full check whose author cannot be read asks to try again where CI is not required', () => {
+  const t = mWithoutRequiredCi();
+  t.setState(helperUnread);
+  t.record(`MELON CHECK: PASS @ ${t.shaM} (full: unit)`);
+  t.setState((s) => s.prs[8].comments.push(by('helper', `MELON CHECK: FAIL @ ${t.shaM} (full: unit; failed: unit)`)));
+  t.refused(tryAgain);
+});
+
+test('merge: run again, it logs nothing while the author of an existing line cannot be read', () => {
+  const t = setup();
+  t.setState((s) => {
+    helperUnread(s);
+    s.prs[7].state = 'MERGED';
+    s.issues[400] = { number: 400, title: 'Daily log 2020-01-01', body: '', labels: ['daily-log'], state: 'OPEN', comments: [by('helper', '- #7 done')], updatedAt: '' };
+  });
+  let r = t.run('merge', '7', '--ledger', 'x');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /#7 not logged: - #7 on #400 by helper: /);
+  assert.match(r.out, tryAgain);
+  assert.deepEqual(Object.values(t.state().issues).filter((i) => i.labels.includes('daily-log')).map((i) => i.comments.length), [1]);
+
+  t.setState((s) => { s.failOn = []; });
+  r = t.run('merge', '7', '--ledger', 'x');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Already logged on #400/);
+});
+
+test('ledger: rounds are unknown while the author of a verdict cannot be read', () => {
+  const t = setup();
+  t.setState((s) => { helperUnread(s); s.prs[8].comments.push(by('helper', `REVIEW VERDICT: CHANGES @ ${t.shaA} (2 blocking)`)); });
+  assert.match(t.run('ledger', '8', '--line').out, /, rounds and findings unknown$/m);
+});
+
+test('gate: a marker counts at the start of a comment', () => {
+  const t = setup();
+  t.setState((s) => { s.prs[7].comments = [by('owner', `Notes\n\nMELON CHECK: PASS @ ${t.sha7} (changed: unit)`)]; });
+  assert.match(t.run('gate', '7').out, /✗ checks recorded for the head — run/);
+  t.setState((s) => { s.issues[108].comments[0].body = `Notes\n${s.issues[108].comments[0].body}`; });
+  assert.match(t.run('gate', '8').out, /✗ test plan posted/);
+});

@@ -44,7 +44,8 @@ const rest = (c) => ({ ...c, created_at: c.created_at ?? c.createdAt, user: user
 if (group === 'api') {
   const path = argv.find((a) => a.startsWith('repos/')) ?? '';
   const [, kind, id, what] = /\{repo\}\/(\w+)\/([^/]+)\/(\w+)/.exec(path) ?? [];
-  if (kind === 'collaborators') out({ permission: state.permissions?.[decodeURIComponent(id)] ?? (id === 'owner' ? 'admin' : 'read') });
+  if (kind === 'collaborators' && state.permissions?.[id] === null) fail(`gh: ${id} is not a user (HTTP 404)`);
+  else if (kind === 'collaborators') out({ permission: state.permissions?.[decodeURIComponent(id)] ?? (id === 'owner' ? 'admin' : 'read') });
   else if (what === 'timeline') out([(state.timelines?.[id] ?? []).map((e) => (e.event === 'commented' ? rest(e) : e))]);
   else if (what === 'comments') out([((state.prs[id] ?? state.issues[id])?.comments ?? []).map(rest)]);
   else out([state.files[id] ?? []]);

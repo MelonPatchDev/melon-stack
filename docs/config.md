@@ -56,7 +56,7 @@ Lives at the target repo's root. Every field is optional except where a command 
 Override only what differs, for example `"records": { "ownerList": { "label": "owner" } }`. Work items declare dependencies with a `Depends on: #n` line (also `Blocked by:` or `After:`), which `melon status` reads.
 
 ## Markers the CLI reads
-A marker counts only when its author has write access to the repo now (by GitHub's permission lookup, not `author_association`), or is an app in `recordApps`. Others, and authors whose access can't be read, are named in the output and don't count. Reading others' access takes write access too.
+A marker counts only at the very start of a comment, and only when its author has write access to the repo now (by GitHub's permission lookup, not `author_association`), or is an app in `recordApps`. Others are named in the output and don't count. When an author's access can't be read and their record could change the result, the command stops and says to try again. Reading others' access takes write access too.
 
 | Marker (first line of a comment) | Posted by | Read by |
 |---|---|---|

@@ -47,11 +47,13 @@ export function ledgerFor(number, config, projectsDir) {
     r.peak = Math.max(r.peak, t.peak);
     byRole.set(t.role, r);
   }
-  const { records, ignored } = getRecords(number, config);
+  const { records, unread, ignored } = getRecords(number, config);
   sayIgnored(ignored);
-  const verdicts = records.filter((c) => /^REVIEW VERDICT:\s*CHANGES/m.test(c.body ?? ''));
-  const rounds = verdicts.length;
-  const findings = verdicts.reduce((n, c) => n + countBlocking(c.body), 0);
+  const changes = (c) => /^REVIEW VERDICT:\s*CHANGES/.test(c.body ?? '');
+  const verdicts = records.filter(changes);
+  const known = !unread.some(changes);
+  const rounds = known ? verdicts.length : null;
+  const findings = known ? verdicts.reduce((n, c) => n + countBlocking(c.body), 0) : null;
   return { pr, issues: [...issues], transcripts, byRole, rounds, findings };
 }
 
@@ -65,6 +67,7 @@ export function ledgerLine({ byRole, rounds, findings }) {
     });
   const total = [...byRole.values()].reduce((n, r) => n + inputEquivalent(r), 0);
   const who = parts.length ? `${parts.join(' / ')} = ${fmt(total)} input-eq tokens` : 'no transcripts found';
+  if (rounds === null) return `${who}, rounds and findings unknown`;
   return `${who}, ${rounds} round${rounds === 1 ? '' : 's'}, ${findings} finding${findings === 1 ? '' : 's'}`;
 }
 
